@@ -329,13 +329,17 @@ const telas = {
       h('div', null, h('strong', null, i.nome), h('span.pequeno' + (i.vencimento < hoje ? '.alerta' : '.suave'), null, [(i.vencimento < hoje ? 'Venceu ' : 'Vence ') + dia(i.vencimento), i.tipo === 'fatura' && (hoje < i.fatura.fechamento ? `fecha ${dia(i.fatura.fechamento)}` : 'fechada'), i.caixa_id !== S.caixas.find((c) => c.tipo === 'casa').id && de(S.caixas, i.caixa_id).nome].filter(Boolean).join(' · ')), h('div.num', null, i.valor == null ? 'Valor a informar' : din(i.valor))),
       i.valor == null ? h('button.principal', { type: 'button', onclick: () => folhaValor(i) }, 'Colocar valor')
         : h('div.direita', null, h('button', { type: 'button', onclick: () => pagar(i) }, 'Pagar'), i.fixa?.valor_variavel && h('button.texto.pequeno', { type: 'button', style: 'display:block;margin-left:auto', onclick: () => folhaValor(i) }, 'Mudar valor')))))];
-    const mes = F.mesDe(hoje);
+    const mes = F.mesDe(hoje), ordemCaixa = (f) => S.caixas.findIndex((c) => c.id === f.caixa_id);
+    const semDia = S.fixas.filter((f) => f.ativa && !f.dia).sort((a, b) => ordemCaixa(a) - ordemCaixa(b) || a.nome.localeCompare(b.nome));
+    const linhaFixa = (f) => h('button.item', { type: 'button', onclick: () => folhaFixa(f) }, h('div', null, h('strong', null, f.nome), h('span.suave.pequeno', null, resumoFixa(f) + (de(S.caixas, f.caixa_id).tipo === 'empresa' ? ` · ${de(S.caixas, f.caixa_id).nome}` : ''))), h('span.num', null, f.valor_variavel ? 'Varia' : din(f.valor)));
     return [topo('A vencer', h('button', { type: 'button', onclick: () => folhaFixa() }, 'Nova conta fixa')),
       itens.length ? [bloco('Atrasadas', itens.filter((i) => i.vencimento < hoje)), bloco(`Ainda em ${MESES[F.partes(mes)[1] - 1]}`, itens.filter((i) => i.vencimento >= hoje && F.mesDe(i.vencimento) === mes)), bloco(MESES[F.partes(prox)[1] - 1][0].toUpperCase() + MESES[F.partes(prox)[1] - 1].slice(1), itens.filter((i) => i.vencimento >= prox))]
         : h('div.lista', null, h('p.vazio', null, 'Nada a vencer até o fim do mês que vem.')),
       depois > 0 && h('p.suave', { style: 'margin-top:16px' }, `Faturas seguintes já somam ${din(depois)} em parcelas.`),
+      semDia.length > 0 && [h('h2', null, `Falta o vencimento: ${din(semDia.reduce((s, f) => s + f.valor, 0))}`), h('p.suave.pequeno', null, 'Toque em cada uma para completar. Sem o dia, ela não entra nas datas nem gera aviso.'),
+        lista(semDia.map(linhaFixa))],
       h('div.topo', { style: 'margin:0' }, h('h2', null, 'Contas fixas e parcelamentos'), h('button.texto', { type: 'button', onclick: () => folhaFixa(null, 'parcelas') }, 'Novo parcelamento')),
-      lista(S.fixas.filter((f) => f.ativa).map((f) => h('button.item', { type: 'button', onclick: () => folhaFixa(f) }, h('div', null, h('strong', null, f.nome), h('span.suave.pequeno', null, resumoFixa(f))), h('span.num', null, f.valor_variavel ? 'Varia' : din(f.valor)))), 'Cadastre aluguel, luz, internet e parcelamentos. O app avisa antes de vencer.')];
+      lista(S.fixas.filter((f) => f.ativa && f.dia).map(linhaFixa), 'Cadastre aluguel, luz, internet e parcelamentos. O app avisa antes de vencer.')];
   },
   ajustes() {
     const item = (t, sub, fn) => h('button.item', { type: 'button', onclick: fn }, h('div', null, h('strong', null, t), sub && h('span.suave.pequeno', null, sub)), h('span.suave', null, 'Editar'));
@@ -407,6 +411,7 @@ function folhaMeta(m) {
 }
 const quemRecebe = (id) => (id ? pessoa(id) : 'todos');
 function resumoFixa(f) {
+  if (!f.dia) return (f.parcela_inicial ? `Parcela ${f.parcela_inicial} de ${F.totalParcelas(f)} · ` : '') + 'sem vencimento, sem aviso';
   const quando = f.parcela_inicial ? `Parcelamento em ${F.totalParcelas(f)}x, dia ${f.dia}` : f.fim === f.inicio ? `Só em ${nomeMes(f.inicio)}, dia ${f.dia}` : `Todo dia ${f.dia}` + (f.fim ? ` até ${nomeMes(f.fim)}` : '');
   return `${quando} · avisa ${quemRecebe(f.avisar_user)}`;
 }
@@ -426,7 +431,7 @@ function folhaFixa(f, repete) {
     const parc = rep.value === 'parcelas', varia = !parc && tipoValor.value === 'varia', v = +d.value, l = +lembrete.value;
     bTipo.hidden = parc; bValor.hidden = varia; bLembra.hidden = !varia; bFim.hidden = rep.value !== 'ate'; bParc.hidden = !parc;
     rotuloValor.data = parc ? 'Valor de cada parcela' : 'Valor'; rotuloInicio.data = parc ? 'Mês dessa parcela' : rep.value === 'uma' ? 'Mês' : 'Primeiro mês';
-    explica.textContent = (varia && v && l ? `Todo dia ${l}, o app pede o valor da conta que vence no dia ${v} ${l > v ? 'do mês seguinte' : 'do mesmo mês'}. ` : '') + 'O aviso de vencimento chega 2 dias antes.' + (parc ? ' Compra parcelada no cartão não entra aqui: lance como gasto no crédito, e ela já cai na fatura.' : '');
+    explica.textContent = (varia && v && l ? `Todo dia ${l}, o app pede o valor da conta que vence no dia ${v} ${l > v ? 'do mês seguinte' : 'do mesmo mês'}. ` : '') + (v ? 'O aviso de vencimento chega 2 dias antes.' : 'Sem o dia do vencimento, a conta fica guardada, mas não gera aviso.') + (parc ? ' Compra parcelada no cartão não entra aqui: lance como gasto no crédito, e ela já cai na fatura.' : '');
   }
   // Dia que já passou neste mês: começa no mês que vem, para a conta não nascer atrasada. Quem escolher o mês na mão manda.
   let mexeu = !!f; inicio.addEventListener('input', () => { mexeu = true; });
@@ -434,13 +439,13 @@ function folhaFixa(f, repete) {
   [d, lembrete].forEach((x) => x.addEventListener('input', pintar)); pintar();
   formulario(f ? 'Editar conta' : repete === 'parcelas' ? 'Novo parcelamento' : 'Nova conta fixa', [campo('Nome', nome), campo('Tipo', rep), bTipo, bValor, bParc, h('div.dupla', null, campo('Dia do vencimento', d), h('label', null, rotuloInicio, inicio)), bFim, bLembra, campo('Quem recebe os avisos', avisar), campo('Categoria', cat), S.caixas.length > 1 && campo('Caixa', caixa), explica], (erro) => {
     const parc = rep.value === 'parcelas', varia = !parc && tipoValor.value === 'varia', v = varia ? null : F.centavos(valor.value), i = inicio.value + '-01', ok = (x, max) => Number.isInteger(+x.value) && +x.value >= 1 && +x.value <= max;
-    if (!nome.value.trim()) return 'Dê um nome.'; if (!varia && !(v > 0)) return 'Informe o valor.'; if (!ok(d, 31)) return 'Informe o dia do vencimento, de 1 a 31.'; if (!/^\d{4}-\d{2}-01$/.test(i)) return 'Informe o mês.';
+    if (!nome.value.trim()) return 'Dê um nome.'; if (!varia && !(v > 0)) return 'Informe o valor.'; if ((d.value || varia) && !ok(d, 31)) return 'Informe o dia do vencimento, de 1 a 31.'; if (!/^\d{4}-\d{2}-01$/.test(i)) return 'Informe o mês.';
     if (varia && !ok(lembrete, 31)) return 'Informe o dia do lembrete, de 1 a 31.';
     if (parc && (!ok(total, 600) || !ok(atual, 600) || +atual.value > +total.value)) return 'Confira as parcelas: a próxima não pode passar do total.';
     if (rep.value === 'ate' && !fim.value) return 'Informe o último mês.';
     const fm = rep.value === 'uma' ? i : parc ? F.somaMeses(i, +total.value - +atual.value) : rep.value === 'ate' ? fim.value + '-01' : null;
     if (fm && fm < i) return 'O último mês vem antes do primeiro.';
-    return gravar(salvarEm('contas_fixas', f, { nome: nome.value.trim(), valor: v, valor_variavel: varia, lembrete_dia: varia ? +lembrete.value : null, avisar_user: avisar.value || null, parcela_inicial: parc ? +atual.value : null, dia: +d.value, inicio: i, fim: fm, categoria_id: cat.value || null, caixa_id: caixa.value }), parc ? 'Parcelamento salvo.' : 'Conta fixa salva.', erro);
+    return gravar(salvarEm('contas_fixas', f, { nome: nome.value.trim(), valor: v, valor_variavel: varia, lembrete_dia: varia ? +lembrete.value : null, avisar_user: avisar.value || null, parcela_inicial: parc ? +atual.value : null, dia: d.value ? +d.value : null, inicio: i, fim: fm, categoria_id: cat.value || null, caixa_id: caixa.value }), parc ? 'Parcelamento salvo.' : 'Conta fixa salva.', erro);
   }, f && arquivar('contas_fixas', f));
 }
 function folhaValor(i) {

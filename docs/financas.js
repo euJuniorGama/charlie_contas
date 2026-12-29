@@ -125,7 +125,7 @@ export function aVencer(ateMes, contas, fixas, lancs, valores = []) {
   const itens = faturasAbertas(contas, lancs).filter((f) => f.fatura <= ateMes)
     .map((f) => ({ tipo: 'fatura', nome: 'Fatura ' + f.conta.nome, valor: f.valor, vencimento: f.vencimento, caixa_id: f.conta.caixa_id, fatura: f }));
   for (const c of fixas) {
-    if (!c.ativa) continue;
+    if (!c.ativa || !c.dia) continue; // sem dia de vencimento, não há o que vencer
     for (let m = c.inicio; m <= ateMes && (!c.fim || m <= c.fim); m = somaMeses(m, 1)) {
       if (!pagas.has(c.id + m)) itens.push({ tipo: 'fixa', nome: nomeNoMes(c, m), valor: informado.get(c.id + m) ?? c.valor ?? null, vencimento: diaNoMes(m, c.dia), caixa_id: c.caixa_id, fixa: c, competencia: m });
     }

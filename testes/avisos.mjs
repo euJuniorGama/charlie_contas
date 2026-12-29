@@ -15,8 +15,10 @@ fixa('Luz', { valor_variavel: true, lembrete_dia: 30, dia: 10, inicio: "'2027-01
 fixa('Agua', { valor_variavel: true, lembrete_dia: 5, dia: 20, inicio: "'2027-01-01'", avisar_user: `'${A}'` });
 fixa('Aluguel', { valor: 150000, dia: 31, inicio: "'2027-02-01'", avisar_user: `'${B}'` });
 fixa('Sofa', { valor: 25000, dia: 1, inicio: "'2027-01-01'", fim: "'2027-03-01'", parcela_inicial: 8, avisar_user: `'${B}'` });
+fixa('SemDia', { valor: 100, inicio: "'2026-11-01'" });
 const pend = (d) => sql(`select nome||' '||tipo||' '||vencimento||' '||m.nome from (select p.*, p.user_id u from pendencias('${d}') p) p join (select user_id u, nome from membros) m using(u) where vencimento >= '${d}' order by 1`.replace("select nome||", "select p.nome||")).split('\n').filter(Boolean);
-assert.deepEqual(pend('2026-12-29'), []);                                             // antes do lembrete
+assert.deepEqual(pend('2026-12-29'), []);                                             // antes do lembrete; conta sem dia nunca avisa
+assert.equal(sql("select count(*) from pendencias('2027-01-31') where nome='SemDia'"), '0');
 assert.deepEqual(pend('2026-12-30'), ['Luz valor 2027-01-10 Ana', 'Luz valor 2027-01-10 Bia', 'Sofa 8/10 vence 2027-01-01 Bia']); // dia 30 pede a luz do mês seguinte
 assert.ok(pend('2027-01-05').includes('Agua valor 2027-01-20 Ana') && !pend('2027-01-05').some((x) => /Agua.*Bia/.test(x)));
 assert.ok(!pend('2027-01-07').some((x) => /Luz vence/.test(x)) && pend('2027-01-08').some((x) => /Luz vence/.test(x)));            // 2 dias antes
