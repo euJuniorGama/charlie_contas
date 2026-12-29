@@ -35,8 +35,8 @@ async function rota(route) {
   return j(200, {});
 }
 const nav = await chromium.launch(), falhas = [];
-async function abrirApp(esquema = 'light') {
-  const cx = await nav.newContext({ viewport: { width: 390, height: 844 }, colorScheme: esquema, locale: 'pt-BR', acceptDownloads: true, serviceWorkers: 'block' }), p = await cx.newPage(); p.setDefaultTimeout(8000);
+async function abrirApp(esquema = 'light', reducedMotion = 'reduce') {
+  const cx = await nav.newContext({ viewport: { width: 390, height: 844 }, colorScheme: esquema, reducedMotion, locale: 'pt-BR', acceptDownloads: true, serviceWorkers: 'block' }), p = await cx.newPage(); p.setDefaultTimeout(8000);
   await p.addInitScript(simularPush);
   p.on('pageerror', (e) => falhas.push('pageerror ' + e.message)); p.on('console', (m) => m.type() === 'error' && !/40[03]/.test(m.text()) && falhas.push(m.text()));
   await p.route('https://guoyvyfygdurpgcqnkkm.supabase.co/**', rota); await p.goto('http://localhost:8123/'); return p;
@@ -56,6 +56,9 @@ const folha = (p) => p.locator('#folha');
 const salvar = async (p) => { await folha(p).locator('button[type=submit]').click(); await folha(p).waitFor({ state: 'hidden', timeout: 5000 }).catch(async () => { await foto(p, 'erro'); throw new Error('não salvou: ' + await folha(p).locator('.erro').innerText()); }); };
 const aba = (p, n) => p.locator('nav.abas').getByRole('button', { name: new RegExp('^' + n) }).click();
 
+// abertura: desenha o lobo e o nome, sai sozinha e um toque pula
+{ const a = await abrirApp('dark', 'no-preference'); for (const t of [350, 400, 550]) { await a.waitForTimeout(t); await a.screenshot({ path: `${fotos}/40-abertura-${t}.png` }); } await a.locator('#abertura').waitFor({ state: 'detached', timeout: 3000 }); await a.getByRole('button', { name: 'Entrar' }).click({ trial: true });
+  await a.reload(); await a.locator('#abertura').click(); await a.locator('#abertura').waitFor({ state: 'detached', timeout: 900 }); await a.context().close(); }
 const p = await abrirApp();
 const vazioOk = async () => { await aba(p, 'Painel'); for (const t of ['Cadastrar conta', 'Cadastrar conta fixa', 'Criar meta']) await bt(p, t).first().waitFor(); assert.ok(!/R\$/.test(await p.locator('main').innerText()), 'zero mostrado como resultado'); assert.ok(!/^0$/m.test(await p.locator('main').innerText()), 'zero solto'); await p.screenshot({ path: `${fotos}/30-painel-vazio.png`, fullPage: true }); await aba(p, 'Início'); };
 await bt(p, 'Tenho um código').click(); await foto(p, '01-cadastro');
@@ -144,6 +147,7 @@ await bt(p, 'Conta fixa').click(); await folha(p).getByLabel('Nome').fill('Music
 await folha(p).getByLabel('Valor', { exact: true }).fill('40,90'); await folha(p).getByLabel('Dia da cobrança').fill('28'); await folha(p).getByLabel('Categoria').selectOption({ label: 'Lazer' }); await foto(p, '24-cartao'); await salvar(p);
 await aba(p, 'A vencer'); await p.locator('.item', { hasText: 'Débito automático em Itaú Ana' }).first().getByText('Automático', { exact: true }).waitFor(); await p.locator('.item', { hasText: 'Entra na fatura Nubank' }).first().waitFor(); await foto(p, '25-vencer');
 sql("select privado.lancar_sozinhas((now() at time zone 'America/Sao_Paulo')::date)"); if (sql("select (now() at time zone 'America/Sao_Paulo')::date = current_date") === 't') { await p.reload(); await p.locator('.item', { hasText: 'Seguro' }).getByText('Automático').first().waitFor(); }
+await p.locator('#abertura').waitFor({ state: 'detached' }); assert.ok(await p.getByRole('img', { name: 'Charlie Contas' }).isVisible()); await aba(p, 'Início'); await foto(p, '41-marca'); await p.evaluate(() => scrollTo(0, 400)); await foto(p, '42-marca-rolada');
 // painel com dados: meta, comparação com o mês anterior, conta sem dia, celular e computador
 sql("insert into lancamentos(tipo,valor,descricao,data,conta_id,categoria_id,criado_por) select 'gasto', 25000, 'Mercado antigo', (date_trunc('month', current_date) - interval '1 month')::date, c.id, k.id, (select user_id from membros where nome='Ana') from contas c, categorias k where c.nome='Itaú Ana' and k.nome='Mercado'");
 await p.reload(); await aba(p, 'Painel'); await p.getByText(/que em (janeiro|fevereiro|março|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)/).first().waitFor();

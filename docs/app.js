@@ -43,6 +43,12 @@ function icone(nome) {
   const ns = 'http://www.w3.org/2000/svg', v = document.createElementNS(ns, 'svg'), c = document.createElementNS(ns, 'path');
   v.setAttribute('viewBox', '0 0 24 24'); v.setAttribute('class', 'icone'); v.setAttribute('aria-hidden', 'true'); c.setAttribute('d', TRACOS[nome]); v.append(c); return v;
 }
+// Lobo e nome, com os desenhos que estão no index.html.
+function desenho(id, caixa) {
+  const ns = 'http://www.w3.org/2000/svg', v = document.createElementNS(ns, 'svg'), u = document.createElementNS(ns, 'use');
+  v.setAttribute('viewBox', caixa); v.setAttribute('class', id); u.setAttribute('href', '#' + id); v.append(u); return v;
+}
+const marca = () => h('div.marca-topo', { role: 'img', 'aria-label': 'Charlie Contas' }, desenho('lobo', '0 0 288 336'), h('span.nome', null, desenho('charlie', '0 0 1395 160'), desenho('contas', '0 0 1395 160')));
 // Valor na tela, respeitando a opção de ocultar. Formulários mostram sempre o valor.
 const din = (v) => (S.oculto ? 'R$ ••••' : F.reais(v));
 let tAviso;
@@ -481,7 +487,7 @@ const telas = {
 const ABAS = { inicio: ['Início', 'inicio'], painel: ['Painel', 'painel'], lancar: ['Lançar', 'mais'], metas: ['Metas', 'metas'], vencer: ['A vencer', 'fixa'] };
 function ir(aba) { S.aba = aba; desenhar(); scrollTo(0, 0); }
 function desenhar() {
-  app.replaceChildren(h('main', null, telas[S.aba]()), h('nav.abas', { 'aria-label': 'Telas' }, Object.entries(ABAS).map(([k, [t, ic]]) => (k === 'lancar'
+  app.replaceChildren(marca(), h('main', null, telas[S.aba]()), h('nav.abas', { 'aria-label': 'Telas' }, Object.entries(ABAS).map(([k, [t, ic]]) => (k === 'lancar'
     ? h('button.central', { type: 'button', onclick: folhaLancar }, h('span', null, icone(ic)), t)
     : h('button', { type: 'button', 'aria-current': S.aba === k || (k === 'painel' && S.aba === 'mes') ? 'page' : null, onclick: () => ir(k) }, icone(ic), t, k === 'vencer' && qtdPendente() > 0 && h('span.numero', { 'aria-label': `${qtdPendente()} pedem atenção` }, String(qtdPendente())))))));
 }
@@ -700,7 +706,7 @@ function telaEntrar(modo = 'entrar') {
     } catch (x) { erro.textContent = x.pronto ? x.message : explicar(x); erro.hidden = false; botao.disabled = false; }
   };
   const link = (t, m) => h('button.texto', { type: 'button', onclick: () => telaEntrar(m) }, t);
-  app.replaceChildren(h('main', { style: 'padding-top:4vh' }, h('img.marca-app', { src: 'icones/lobo-512.png', alt: '' }), h('h1', { style: 'font-size:1.9rem;margin-bottom:4px' }, 'Contas da Casa'), h('p.suave', { style: 'margin-bottom:24px' }, { entrar: 'Entre para lançar e acompanhar.', novo: 'Use o código que você recebeu para criar seu acesso.', senha: 'Use o código que você recebeu para escolher uma senha nova.' }[modo]),
+  app.replaceChildren(h('main', { style: 'padding-top:4vh' }, h('img.marca-app', { src: 'icones/lobo-512.png', alt: '' }), h('h1', { style: 'font-size:1.9rem;margin-bottom:4px' }, 'Charlie Contas'), h('p.suave', { style: 'margin-bottom:24px' }, { entrar: 'Entre para lançar e acompanhar.', novo: 'Use o código que você recebeu para criar seu acesso.', senha: 'Use o código que você recebeu para escolher uma senha nova.' }[modo]),
     h('form', { onsubmit: enviar }, erro, modo !== 'entrar' && campo('Código', cod), modo === 'novo' && campo('Seu nome', nome), modo !== 'senha' && campo('E-mail', email), campo(modo === 'entrar' ? 'Senha' : 'Senha, com 8 caracteres ou mais', senha), botao),
     h('div.acoes', null, modo === 'entrar' ? link('Tenho um código', 'novo') : link('Já tenho acesso', 'entrar'), modo === 'novo' ? link('Esqueci a senha', 'senha') : modo === 'senha' && link('Primeiro acesso', 'novo'))));
 }
@@ -725,4 +731,8 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register('sw.js');
   navigator.serviceWorker.addEventListener('message', async (e) => { if (e.data?.ir === 'vencer' && S.eu && !folha.open) { try { await carregar(); } catch { /* mostra o que tem */ } ir('vencer'); } });
 }
-iniciar();
+// A abertura fica só o tempo do desenho ou do carregamento, o que terminar por último. Tocar pula.
+const abertura = document.getElementById('abertura');
+function fecharAbertura() { abertura.classList.add('fim'); setTimeout(() => abertura.remove(), 350); }
+abertura.addEventListener('click', fecharAbertura);
+iniciar().finally(() => setTimeout(fecharAbertura, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.max(0, 1900 - performance.now())));
