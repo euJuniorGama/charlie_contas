@@ -51,13 +51,13 @@ export function parcelar(l, cartao, grupo) {
   }));
 }
 
+// O saldo informado vale a partir de saldo_em: lançamento anterior já está dentro dele, então só muda o saldo de datas passadas.
 export function saldos(contas, lancs, ate) {
-  const s = Object.fromEntries(contas.filter((c) => c.tipo !== 'cartao').map((c) => [c.id, c.saldo_inicial]));
-  const mais = (id, v) => { if (id in s) s[id] += v; };
+  const minhas = contas.filter((c) => c.tipo !== 'cartao'), s = Object.fromEntries(minhas.map((c) => [c.id, c.saldo_inicial])), desde = Object.fromEntries(minhas.map((c) => [c.id, c.saldo_em || '0000-00-00']));
+  const mais = (id, v, data) => { if (!(id in s)) return; if (data >= desde[id]) { if (data <= ate) s[id] += v; } else if (data > ate) s[id] -= v; };
   for (const l of lancs) {
-    if (l.data > ate) continue;
-    mais(l.conta_id, l.tipo === 'receita' || l.tipo === 'resgate' ? l.valor : -l.valor);
-    if (l.tipo === 'transferencia') mais(l.conta_destino_id, l.valor);
+    mais(l.conta_id, l.tipo === 'receita' || l.tipo === 'resgate' ? l.valor : -l.valor, l.data);
+    if (l.tipo === 'transferencia') mais(l.conta_destino_id, l.valor, l.data);
   }
   return s;
 }
@@ -138,19 +138,12 @@ export function aVencer(ateMes, contas, fixas, lancs, valores = [], sozinhas = [
   return itens.sort((a, b) => a.vencimento.localeCompare(b.vencimento));
 }
 
-// O que ainda vai virar gasto até o fim do mês: contas fixas não lançadas, inclusive as sem dia de vencimento. Faturas ficam fora, porque as compras já contaram como gasto.
-export function faltaLancar(mes, caixaId, contas, fixas, lancs, valores, sozinhas) {
-  const pagas = new Set(lancs.filter((l) => l.conta_fixa_id).map((l) => l.conta_fixa_id + l.competencia)), noMes = (c) => c.inicio <= mes && (!c.fim || c.fim >= mes);
-  const itens = [...aVencer(mes, contas, fixas, lancs, valores, sozinhas).filter((i) => i.tipo === 'fixa' && i.caixa_id === caixaId).map((i) => i.valor),
-    ...fixas.filter((c) => c.ativa && !c.dia && c.caixa_id === caixaId && noMes(c) && !pagas.has(c.id + mes)).map((c) => c.valor)];
-  return { valor: itens.reduce((s, v) => s + (v || 0), 0), semValor: itens.filter((v) => v == null).length };
-}
-// Quanto já está comprometido em cada um dos próximos meses, pelo mês em que o dinheiro sai: o que vai no cartão conta no mês da fatura.
+// Quanto já está comprometido em cada mês a partir do início (o que atrasou soma no primeiro), pelo mês em que o dinheiro sai: o que vai no cartão conta no mês da fatura.
 export function comprometido(inicio, n, caixaId, contas, fixas, lancs, valores = [], sozinhas = []) {
   const meses = Array.from({ length: n }, (_, i) => ({ mes: somaMeses(inicio, i), fixas: 0, parcelas: 0, semValor: 0, itens: [] }));
   const por = new Map(meses.map((m) => [m.mes, m])), ultimo = meses[n - 1].mes;
   const somar = (mes, tipo, nome, valor) => { const m = por.get(mes); if (!m) return; if (valor == null) m.semValor++; else m[tipo] += valor; m.itens.push({ nome, valor, tipo }); };
-  for (const f of faturasAbertas(contas, lancs)) if (f.conta.caixa_id === caixaId) somar(f.fatura, 'parcelas', 'Fatura ' + f.conta.nome, f.valor);
+  for (const f of faturasAbertas(contas, lancs)) if (f.conta.caixa_id === caixaId) somar(f.fatura < inicio ? inicio : f.fatura, 'parcelas', 'Fatura ' + f.conta.nome, f.valor);
   const feitas = new Set([...lancs.filter((l) => l.conta_fixa_id), ...sozinhas].map((l) => l.conta_fixa_id + l.competencia)), pagas = new Set(lancs.filter((l) => l.conta_fixa_id).map((l) => l.conta_fixa_id + l.competencia));
   const informado = new Map(valores.map((v) => [v.conta_fixa_id + v.competencia, v.valor]));
   for (const c of fixas) {
@@ -159,7 +152,9 @@ export function comprometido(inicio, n, caixaId, contas, fixas, lancs, valores =
     for (let m = c.inicio; m <= ultimo && (!c.fim || m <= c.fim); m = somaMeses(m, 1)) {
       if (pagas.has(c.id + m)) continue;
       const vence = c.dia ? diaNoMes(m, c.dia) : m, noCartao = cartao && vence >= c.automatico_desde && !feitas.has(c.id + m);
-      somar(noCartao ? faturaDe(vence, cartao) : m, c.parcela_inicial ? 'parcelas' : 'fixas', nomeNoMes(c, m), informado.get(c.id + m) ?? c.valor ?? null);
+      const atrasada = !noCartao && m < inicio;
+      if (atrasada && !c.dia) continue; // sem dia, não dá para dizer que atrasou
+      somar(noCartao ? faturaDe(vence, cartao) : atrasada ? inicio : m, c.parcela_inicial ? 'parcelas' : 'fixas', nomeNoMes(c, m), informado.get(c.id + m) ?? c.valor ?? null);
     }
   }
   return meses;
@@ -178,4 +173,45 @@ export function compararCategorias(hoje, caixaId, contas, lancs) {
   }
   r.itens = [...cats.values()].sort((x, y) => y.valor - x.valor || y.antes - x.antes);
   return r;
+}
+
+export const previstaEm = (e, mes) => e.ativa && e.inicio <= mes && (!e.fim || e.fim >= mes);
+// Equilíbrio mês a mês, pelo dinheiro que entra e sai das contas: sobra anterior + entradas - saídas - metas.
+// Parte do saldo real no fim do mês passado. A compra no cartão só sai quando a fatura vence, então não conta duas vezes.
+export function equilibrio(hoje, n, caixaId, { contas, fixas, lancs, valores, sozinhas, metas, entradas }) {
+  const mes = mesDe(hoje), minhas = contas.filter((c) => c.caixa_id === caixaId && c.tipo !== 'cartao' && c.ativa), ids = new Set(minhas.map((c) => c.id));
+  const sal = saldos(minhas, lancs, somaDias(mes, -1)), prev = comprometido(mes, n, caixaId, contas, fixas, lancs, valores, sozinhas);
+  const recebidas = new Set(lancs.filter((l) => l.entrada_id).map((l) => l.entrada_id + l.entrada_mes));
+  const meta = metas.filter((m) => m.ativa && m.caixa_id === caixaId).map((m) => ({ m, p: progressoMeta(m, lancs, hoje) })).filter((x) => x.p.porMes && !x.p.atrasada);
+  let sobra = Object.values(sal).reduce((s, v) => s + v, 0);
+  return prev.map((c, i) => {
+    const r = { mes: c.mes, anterior: sobra, entrou: 0, aEntrar: 0, saiu: 0, aSair: c.fixas + c.parcelas, guardado: 0, aGuardar: 0, semValor: c.semValor, entradas: [], saidas: [...c.itens], metas: [] };
+    for (const l of lancs) {
+      if (mesDe(l.data) !== c.mes) continue;
+      const de = ids.has(l.conta_id), para = ids.has(l.conta_destino_id), ja = l.data <= hoje;
+      if (l.tipo === 'meta' || l.tipo === 'resgate') { if (de) r[ja ? 'guardado' : 'aGuardar'] += l.tipo === 'meta' ? l.valor : -l.valor; }
+      else if (l.tipo === 'receita' ? de : para && !de) { if (ja) r.entrou += l.valor; else { r.aEntrar += l.valor; r.entradas.push({ nome: l.descricao || 'Entrada', valor: l.valor }); } }
+      else if (de && !para) { if (ja) r.saiu += l.valor; else { r.aSair += l.valor; r.saidas.push({ nome: l.descricao || 'Saída', valor: l.valor }); } }
+    }
+    for (const e of entradas) {
+      if (!previstaEm(e, c.mes) || recebidas.has(e.id + c.mes)) continue;
+      if (e.caixa_id === caixaId) { r.aEntrar += e.valor; r.entradas.push({ nome: e.nome, valor: e.valor }); }
+      else if (e.origem_caixa_id === caixaId) { r.aSair += e.valor; r.saidas.push({ nome: e.nome, valor: e.valor }); }
+    }
+    // Prazo neste mês: guarda agora. Senão, uma parte por mês, do mês que vem até o prazo.
+    for (const { m, p } of meta) {
+      const k = Math.max(1, p.meses), v = p.meses === 0 ? (i === 0 ? p.falta : 0) : i >= 1 && i <= k ? Math.min(p.porMes, p.falta - p.porMes * (i - 1)) : 0;
+      if (v > 0) { r.aGuardar += v; r.metas.push({ nome: m.nome, valor: v }); }
+    }
+    r.disponivel = r.anterior + r.entrou + r.aEntrar;
+    r.fim = sobra = r.disponivel - r.saiu - r.aSair - r.guardado - r.aGuardar;
+    return r;
+  });
+}
+// Entradas previstas ainda não recebidas que combinam com o lançamento, no mês dele e no seguinte.
+export function entradasAbertas(l, contas, entradas, lancs) {
+  const cx = (id) => contas.find((c) => c.id === id)?.caixa_id, feitas = new Set(lancs.filter((x) => x.entrada_id && (!l.id || x.id !== l.id)).map((x) => x.entrada_id + x.entrada_mes)), mes = mesDe(l.data);
+  const serve = (e) => (l.tipo === 'receita' ? !e.origem_caixa_id && (!l.conta_id || cx(l.conta_id) === e.caixa_id) : l.tipo === 'transferencia' && l.conta_id && l.conta_destino_id && cx(l.conta_id) === e.origem_caixa_id && cx(l.conta_destino_id) === e.caixa_id);
+  const l2 = [mes, somaMeses(mes, 1)]; if (l.entrada_mes && !l2.includes(l.entrada_mes)) l2.push(l.entrada_mes);
+  return l2.flatMap((m) => entradas.filter((e) => (previstaEm(e, m) || (e.id === l.entrada_id && m === l.entrada_mes)) && serve(e) && !feitas.has(e.id + m)).map((e) => ({ e, mes: m })));
 }

@@ -7,7 +7,7 @@ if (window.top !== window.self) throw new Error('Abra o app direto no endereço 
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_CHAVE);
 const app = document.getElementById('app'), folha = document.getElementById('folha');
-const S = { eu: null, aba: 'inicio', oculto: localStorage.getItem('oculto') === '1', rolagem: 0, mes: F.mesDe(F.hoje()), caixa: null, rascunho: '', membros: [], fotos: [], caixas: [], contas: [], categorias: [], metas: [], fixas: [], valores: [], sozinhas: [], pendencias: [], lancs: [] };
+const S = { eu: null, aba: 'inicio', oculto: localStorage.getItem('oculto') === '1', rolagem: 0, mes: F.mesDe(F.hoje()), caixa: null, rascunho: '', membros: [], fotos: [], caixas: [], contas: [], categorias: [], metas: [], fixas: [], entradas: [], valores: [], sozinhas: [], pendencias: [], lancs: [] };
 
 const TIPOS = { gasto: 'Gasto', receita: 'Entrada', transferencia: 'Transferência', pagamento_fatura: 'Pagamento de fatura', meta: 'Guardar na meta', resgate: 'Tirar da meta' };
 const FORMAS = { pix: 'Pix', debito: 'Débito', dinheiro: 'Dinheiro', boleto: 'Boleto', transferencia: 'Transferência', credito: 'Crédito' };
@@ -32,6 +32,7 @@ function h(tag, attrs, ...filhos) {
 }
 // Ícones em traço, desenhados para o app.
 const TRACOS = {
+  entradaFixa: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M12 12v5M9.500 15l2.500 2.500 2.500-2.500',
   painel: 'M4 20V11M10 20V4M16 20v-6M21 20H3',
   inicio: 'M4 11 12 4l8 7v9h-5v-6H9v6H4z', mes: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', mais: 'M12 5v14M5 12h14', metas: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 12h.01',
   sino: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4', menu: 'M4 7h16M4 12h16M9 17h11', olho: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', olhoFechado: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM4 20 20 4',
@@ -48,7 +49,7 @@ let tAviso;
 function avisar(t) { const a = document.getElementById('aviso'); a.textContent = t; a.classList.add('ver'); clearTimeout(tAviso); tAviso = setTimeout(() => a.classList.remove('ver'), 3200); }
 function explicar(e) {
   const m = e?.message || '';
-  if (e?.code === '23505') return /conta_fixa/.test(m) ? 'Esta conta já foi paga neste mês.' : 'Já existe um cadastro com esse nome.';
+  if (e?.code === '23505') return /entrada_prevista/.test(m) ? 'Esta entrada já foi recebida neste mês.' : /conta_fixa/.test(m) ? 'Esta conta já foi paga neste mês.' : 'Já existe um cadastro com esse nome.';
   if (e?.code === '23503') return 'Existem lançamentos ligados a este item.';
   if (/fetch|network|load failed/i.test(m)) return 'Sem conexão. Nada foi salvo; tente de novo.';
   if (/invalid login/i.test(m)) return 'E-mail ou senha não conferem.';
@@ -68,12 +69,12 @@ async function tudo(tabela, ordem) {
   }
 }
 async function carregar() {
-  const [membros, caixas, contas, categorias, metas, fixas, lancs, valores, sozinhas, fotos, pendencias] = await Promise.all([
+  const [membros, caixas, contas, categorias, metas, fixas, lancs, valores, sozinhas, fotos, entradas, pendencias] = await Promise.all([
     tudo('membros', ['criado_em', 'user_id']), tudo('caixas', ['criado_em', 'id']), tudo('contas', ['nome', 'id']), tudo('categorias', ['nome', 'id']),
     tudo('metas', ['criado_em', 'id']), tudo('contas_fixas', ['dia', 'id']), tudo('lancamentos', ['data', 'criado_em', 'id']),
-    tudo('valores_mes', ['competencia', 'conta_fixa_id']), tudo('lancadas_sozinhas', ['competencia', 'conta_fixa_id']), tudo('fotos', ['user_id']), q(db.rpc('pendencias', { hoje: F.hoje() })),
+    tudo('valores_mes', ['competencia', 'conta_fixa_id']), tudo('lancadas_sozinhas', ['competencia', 'conta_fixa_id']), tudo('fotos', ['user_id']), tudo('entradas_previstas', ['criado_em', 'id']), q(db.rpc('pendencias', { hoje: F.hoje() })),
   ]);
-  Object.assign(S, { membros, fotos, caixas, contas, categorias, metas, fixas, valores, sozinhas, lancs: lancs.reverse(), pendencias: pendencias.filter((p) => p.user_id === S.eu && p.tipo !== 'debito') });
+  Object.assign(S, { membros, fotos, entradas, caixas, contas, categorias, metas, fixas, valores, sozinhas, lancs: lancs.reverse(), pendencias: pendencias.filter((p) => p.user_id === S.eu && p.tipo !== 'debito') });
   numeroNoIcone(qtdPendente());
   if (!de(S.caixas, S.caixa)) S.caixa = caixas.find((c) => c.tipo === 'casa')?.id;
 }
@@ -174,13 +175,24 @@ function folhaLanc(d) {
     const noCartao = d.tipo === 'gasto' && conta?.tipo === 'cartao';
     if (d.tipo !== 'gasto' && conta?.tipo === 'cartao') { d.conta_id = null; return pintar(); }
     if (dupla && dest && (dest.tipo === 'cartao') !== (d.tipo === 'pagamento_fatura')) { d.conta_destino_id = null; return pintar(); }
-    d.natureza = d.tipo === 'transferencia' ? naturezaEntre(conta, dest, S.caixas, d.natureza) : null;
+    d.natureza = d.tipo === 'transferencia' ? naturezaEntre(conta, dest, S.caixas, d.natureza || d.naturezaPedida) : null;
     const cats = S.categorias.filter((c) => c.tipo === d.tipo && (c.ativa || c.id === d.categoria_id));
     if (d.categoria_id && !cats.some((c) => c.id === d.categoria_id)) d.categoria_id = null;
     const abertas = d.tipo === 'pagamento_fatura' && dest ? F.faturasAbertas(S.contas, S.lancs.filter((l) => l.id !== d.id)).filter((f) => f.cartao === dest.id) : [];
     if (d.tipo === 'pagamento_fatura') {
       if (!abertas.some((f) => f.fatura === d.fatura)) d.fatura = abertas[0]?.fatura || (dest ? F.faturaDe(d.data, dest) : null);
       if (!valorTxt && abertas.length) valorTxt = F.reais(abertas.find((f) => f.fatura === d.fatura).valor).replace('R$ ', '');
+    }
+    const previstas = F.entradasAbertas(d, S.contas, S.entradas, S.lancs), chave = (x) => x && `${x.e.id}|${x.mes}`;
+    if (!previstas.some((x) => x.e.id === d.entrada_id && x.mes === d.entrada_mes)) d.entrada_id = d.entrada_mes = null;
+    // Vinda do botão Recebi: volta a ligar assim que as duas contas forem escolhidas.
+    if (!d.entrada_id && !d.entradaEscolhida && previstas.some((x) => chave(x) === d.entradaPedida)) [d.entrada_id, d.entrada_mes] = d.entradaPedida.split('|');
+    if (!d.entrada_id && !d.entradaEscolhida && !editando) {
+      // Reconhece a entrada prevista pelo nome, pelo valor ou pela categoria. Na dúvida, a pessoa escolhe.
+      const doMes = previstas.filter((x) => x.mes === F.mesDe(d.data)), nome = normal(d.descricao || ''), v = F.centavos(valorTxt), unica = (l) => (l.length === 1 ? l[0] : null);
+      const cat = doMes.filter((x) => d.tipo === 'transferencia' || (d.categoria_id && x.e.categoria_id === d.categoria_id));
+      const achou = unica(doMes.filter((x) => nome && normal(x.e.nome) === nome)) || unica(cat.filter((x) => x.e.valor === v)) || unica(cat);
+      if (achou) { d.entrada_id = achou.e.id; d.entrada_mes = achou.mes; }
     }
     const total = F.centavos(valorTxt), n = Number(d.parcelas) || 1;
     corpo.replaceChildren(...[
@@ -194,10 +206,12 @@ function folhaLanc(d) {
       dupla && campo(d.tipo === 'pagamento_fatura' ? 'Cartão' : 'Vai para', selecao(opc(d.tipo === 'pagamento_fatura' ? cartoes : naoCartao, d.opcoesDestino), d.conta_destino_id, { onchange: muda('conta_destino_id', true) }, 'Escolha')),
       d.natureza && campo('Entre caixas, isto é', selecao(Object.entries(NATUREZAS), d.natureza, { onchange: muda('natureza') })),
       abertas.length > 0 && campo('Fatura', selecao(abertas.map((f) => [f.fatura, `Vence ${dia(f.vencimento)}: ${F.reais(f.valor)} em aberto`]), d.fatura, { onchange: muda('fatura') })),
+      [conta, dupla && dest].filter((c) => c && c.tipo !== 'cartao' && d.data < c.saldo_em).slice(0, 1).map((c) => h('p.pequeno.suave', null, `É anterior ao saldo de ${c.nome}, informado em ${dia(c.saldo_em)}. Entra no histórico do mês, sem mudar o saldo de hoje.`))[0],
       noCartao && !editando && campo('Parcelas', selecao([['', 'À vista'], ...Array.from({ length: 47 }, (_, i) => [i + 2, `${i + 2}x`])], d.parcelas, { onchange: muda('parcelas', true) })),
       noCartao && !editando && h('p.pequeno.suave', null, (n > 1 && total > 0 ? `${n}x de ${F.reais(Math.floor(total / n))}. ` : '') + `Entra na fatura que vence em ${dia(F.vencimentoFatura(F.faturaDe(d.data, conta), conta))}.`),
       (d.tipo === 'gasto' || d.tipo === 'receita') && !noCartao && campo('Forma', selecao(Object.entries(FORMAS).filter(([k]) => k !== 'credito'), d.forma === 'credito' ? null : d.forma, { onchange: muda('forma') }, 'Não informar')),
       (d.tipo === 'gasto' || d.tipo === 'receita') && campo('Categoria', selecao(cats.map((c) => [c.id, c.nome]), d.categoria_id, { onchange: muda('categoria_id', true) }, 'Escolha')),
+      previstas.length > 0 && campo('É uma entrada prevista?', selecao(previstas.map((x) => [chave(x), `${x.e.nome}, ${nomeMes(x.mes)}`]), d.entrada_id ? `${d.entrada_id}|${d.entrada_mes}` : '', { onchange: (e) => { const [i, m] = e.target.value.split('|'); d.entradaEscolhida = true; d.entrada_id = i || null; d.entrada_mes = m || null; } }, 'Não, é uma entrada a mais')),
       d.aprender && d.categoria_id && (d.tipo === 'gasto' || d.tipo === 'receita') && h('label.marca', null, h('input', { type: 'checkbox', checked: lembrar, onchange: (e) => { lembrar = e.target.checked; } }), `Lembrar que "${d.aprender}" é ${de(S.categorias, d.categoria_id).nome}`),
       (d.tipo === 'meta' || d.tipo === 'resgate') && campo('Meta', selecao(S.metas.filter((m) => m.ativa || m.id === d.meta_id).map((m) => [m.id, m.nome]), d.meta_id, { onchange: muda('meta_id') }, S.metas.length ? 'Escolha' : 'Crie uma meta na aba Metas')),
     ].filter(Boolean));
@@ -218,7 +232,7 @@ function folhaLanc(d) {
     const cartao = d.tipo === 'gasto' && conta.tipo === 'cartao';
     const base = { tipo: d.tipo, valor, data: d.data, descricao: (d.descricao || '').trim(), conta_id: conta.id, conta_destino_id: dupla ? dest.id : null, natureza: d.natureza,
       forma: cartao ? 'credito' : comCat ? (d.forma === 'credito' ? null : d.forma) : d.tipo === 'transferencia' ? 'transferencia' : null,
-      categoria_id: comCat ? d.categoria_id : null, meta_id: comMeta ? d.meta_id : null, fatura: d.tipo === 'pagamento_fatura' ? d.fatura : null };
+      categoria_id: comCat ? d.categoria_id : null, meta_id: comMeta ? d.meta_id : null, fatura: d.tipo === 'pagamento_fatura' ? d.fatura : null, entrada_id: d.entrada_id || null, entrada_mes: d.entrada_mes || null };
     const fixa = d.conta_fixa_id && comCat ? { conta_fixa_id: d.conta_fixa_id, competencia: d.competencia } : { conta_fixa_id: null, competencia: null };
     await gravar(async () => {
       if (editando) {
@@ -268,14 +282,14 @@ function extrato(c) {
   abrir(`Extrato ${c.nome}`, lista(l.slice(0, 100).map(linhaLanc), 'Nada lançado nesta conta.'), l.length > 100 && h('p.suave.pequeno', { style: 'margin-top:12px' }, 'Mostrando os 100 mais recentes. A planilha completa está em Ajustes.'));
 }
 function carrossel(mes, casa) {
-  const r = F.resumoMes(mes, casa.id, S.contas, S.lancs), sal = F.saldos(S.contas, S.lancs, F.hoje()), faturas = F.faturasAbertas(S.contas, S.lancs);
+  const [eq] = F.equilibrio(F.hoje(), 1, casa.id, S), sal = F.saldos(S.contas, S.lancs, F.hoje()), faturas = F.faturasAbertas(S.contas, S.lancs);
   const cartao = (ic, titulo, etiqueta, rotulo, valor, nota, a, b) => h('section.cartao-conta', { 'aria-label': titulo },
     h('div.nome', null, icone(ic), h('strong', null, titulo), etiqueta && h('span.etiqueta', null, etiqueta)),
     h('div.saldo', null, h('span.pequeno.suave', null, rotulo), h('div', null, h('span.valor.num' + (valor < 0 ? '.alerta' : ''), null, din(valor)), h('button.olho', { type: 'button', 'aria-label': S.oculto ? 'Mostrar valores' : 'Ocultar valores', onclick: ocultar }, icone(S.oculto ? 'olhoFechado' : 'olho'))), h('span.pequeno.suave', null, nota)),
     h('div.pares', null, h('button.principal', { type: 'button', onclick: a[1] }, a[0]), h('button.leve', { type: 'button', onclick: b[1] }, b[0])));
   const ordem = S.contas.filter((c) => c.ativa).sort((a, b) => (a.caixa_id !== casa.id) - (b.caixa_id !== casa.id) || (a.tipo === 'cartao') - (b.tipo === 'cartao'));
   const el = h('div.carrossel', { tabindex: 0, role: 'group', 'aria-label': 'Contas', onscroll: (e) => { S.rolagem = e.currentTarget.scrollLeft; } },
-    cartao('casa', 'Casa', null, `Sobra em ${MESES[F.partes(mes)[1] - 1]}`, r.sobra, `${din(r.entradas + r.recebidoOutros)} entraram, ${din(r.gastos)} gastos`, ['Novo gasto', () => emBranco()], ['Ver mês', () => { S.mes = mes; S.caixa = casa.id; ir('mes'); }]),
+    cartao('casa', 'Casa', null, `Equilíbrio de ${MESES[F.partes(mes)[1] - 1]}`, eq.fim, eq.semValor ? `Previsto, sem ${eq.semValor} ainda sem valor` : 'Previsto para o fim do mês', ['Novo gasto', () => emBranco()], ['Ver painel', () => { S.caixa = casa.id; ir('painel'); }]),
     ordem.map((c) => {
       const cx = de(S.caixas, c.caixa_id), et = cx.tipo !== 'casa' && cx.nome, b = ['Ver extrato', () => extrato(c)], a = ['Novo gasto', () => emBranco(c)];
       if (c.tipo !== 'cartao') return cartao(c.tipo, c.nome, et, 'Saldo hoje', sal[c.id], c.tipo === 'dinheiro' ? 'Dinheiro vivo' : 'Conta bancária', a, b);
@@ -298,7 +312,7 @@ const telas = {
       carrossel(mes, casa),
       avisoPendencias(),
       h('h2', null, 'Acesso rápido'),
-      h('div.atalhos', null, atalho('Conta fixa', 'fixa', () => folhaFixa()), atalho('Parcelamento', 'parcelas', () => folhaFixa(null, 'parcelas')), atalho('Entrada', 'entrada', novo({ tipo: 'receita', titulo: 'Nova entrada' })), atalho('Transferir', 'transferir', novo({ tipo: 'transferencia', titulo: 'Nova transferência' })),
+      h('div.atalhos', null, atalho('Conta fixa', 'fixa', () => folhaFixa()), atalho('Parcelamento', 'parcelas', () => folhaFixa(null, 'parcelas')), atalho('Entrada', 'entrada', novo({ tipo: 'receita', titulo: 'Nova entrada' })), atalho('Entrada fixa', 'entradaFixa', () => folhaEntrada()), atalho('Transferir', 'transferir', novo({ tipo: 'transferencia', titulo: 'Nova transferência' })),
         atalho('Pagar fatura', 'cartao', novo({ tipo: 'pagamento_fatura', titulo: 'Pagar fatura' })), atalho('Nova meta', 'metas', () => folhaMeta()), atalho('Nova conta', 'conta', () => folhaConta())),
       S.contas.length ? [campoLancar(), h('details.pequeno.suave', null, h('summary', null, 'O que dá para escrever'), h('p', null, '"mercado 180 pix nubank", "geladeira 3000 10x crédito", "recebi 5000 salário", "guardei 300 casamento", "transferi 500 do itaú para nubank". Com o campo vazio, Lançar abre o formulário em branco.'))]
         : h('div.caixa', { style: 'margin-top:20px' }, h('p', null, 'Para começar, cadastre as contas e os cartões que vocês usam.'), h('button.principal.cheio', { type: 'button', onclick: () => folhaConta() }, 'Cadastrar primeira conta')),
@@ -312,15 +326,36 @@ const telas = {
     const falta = (txt, botao, fn) => h('div.falta', null, h('p.suave', null, txt), botao && h('button', { type: 'button', onclick: fn }, botao));
     const linha = (t, sub, v, fn, alerta) => h(fn ? 'button.item' : 'div.item', fn ? { type: 'button', onclick: fn } : null, h('div', null, h('strong', null, t), sub && h('span.pequeno' + (alerta ? '.alerta' : '.suave'), null, sub)), h('strong.num' + (v < 0 ? '.alerta' : ''), null, v === undefined ? '' : v === null ? 'A informar' : din(v)));
 
-    // 1. Sobra do mês
-    const r = F.resumoMes(mes, cid, S.contas, S.lancs), entrou = r.entradas + r.recebidoOutros, resta = F.faltaLancar(mes, cid, S.contas, S.fixas, S.lancs, S.valores, S.sozinhas);
-    const mexeu = entrou || r.gastos || r.enviadoOutros || r.guardado, parte = (t, v) => h('div', null, h('span.pequeno.suave', null, t), h('strong.num', null, din(v)));
-    const sobra = h('section.bloco.sobra', { 'aria-label': 'Sobra do mês' }, h('span.suave', null, `Sobra em ${nm(mes)}`),
-      mexeu ? [h('div.linha', { style: 'align-items:center;justify-content:flex-start;gap:4px' }, h('span.grande.num' + (r.sobra < 0 ? '.alerta' : ''), null, din(r.sobra)), h('button.olho', { type: 'button', 'aria-label': S.oculto ? 'Mostrar valores' : 'Ocultar valores', onclick: ocultar }, icone(S.oculto ? 'olhoFechado' : 'olho'))),
-        !entrou && h('p.pequeno.alerta', null, 'Nenhuma entrada lançada neste mês, então a conta só mostra o que saiu.'),
-        h('div.partes', null, parte('Entrou', entrou), parte('Gastos', r.gastos), r.enviadoOutros > 0 && parte('Outros caixas', r.enviadoOutros), r.guardado !== 0 && parte('Metas', r.guardado)),
-        (resta.valor > 0 || resta.semValor > 0) && h('p', { style: 'margin:14px 0 0' }, `Contas fixas ainda por lançar: ${din(resta.valor)}. Depois delas, sobra `, h('strong.num', null, din(r.sobra - resta.valor)), resta.semValor ? `, sem contar ${resta.semValor} ainda sem valor.` : '.')]
-        : falta(`Ainda não há lançamentos em ${nm(mes)}. Lance as entradas e os gastos para ver quanto sobra.`, contas.length ? 'Lançar' : null, folhaLancar));
+    // 1. Equilíbrio do mês e dos próximos
+    const eq = F.equilibrio(hoje, 7, cid, S), e0 = eq[0], temConta = contas.some((c) => c.tipo !== 'cartao'), previstas = S.entradas.filter((e) => e.ativa && e.caixa_id === cid && (!e.fim || e.fim >= mes));
+    const primeiro = !S.lancs.some((l) => l.data < mes && de(S.contas, l.conta_id).caixa_id === cid), pct = (v, e) => Math.round(v / e.disponivel * 100);
+    const extratoMes = (e, i) => { // sobra anterior + entradas - saídas - metas
+      const l = (t, sub, v, c = '') => h('div.linha' + c, null, h('span', null, t, sub && h('span.suave.pequeno', { style: 'display:block' }, sub)), h('span.num' + (c && v < 0 ? '.alerta' : ''), null, din(v)));
+      const partes = (a, ta, b, tb) => (b && a ? `${din(a)} ${ta}, ${din(b)} ${tb}` : b ? tb[0].toUpperCase() + tb.slice(1) : null);
+      return h('div.conta-mes', { style: 'padding:0' }, l(i > 0 ? `Passa de ${nm(F.somaMeses(e.mes, -1))}` : primeiro ? 'Saldo de partida das contas' : `Sobrou de ${nm(F.somaMeses(e.mes, -1))}`, null, e.anterior),
+        l('Entradas', partes(e.entrou, 'já entrou', e.aEntrar, i ? 'previsto' : 'ainda previsto'), e.entrou + e.aEntrar), l('Saídas', partes(e.saiu, 'já saiu', e.aSair, i ? 'previsto' : 'ainda vai sair'), -(e.saiu + e.aSair)),
+        (e.guardado !== 0 || e.aGuardar !== 0) && l('Reserva para metas', partes(e.guardado, 'já guardado', e.aGuardar, i ? 'previsto' : 'ainda a guardar'), -(e.guardado + e.aGuardar)), l('Equilíbrio', null, e.fim, '.total'));
+    };
+    const barraUso = (e) => { const t = Math.max(e.disponivel, e.saiu + e.aSair + e.guardado + e.aGuardar), w = (v) => `width:${Math.max(0, v) / t * 100}%`; return t > 0 && h('div.trilho.fundo', { 'aria-hidden': 'true' }, e.saiu > 0 && h('i', { style: w(e.saiu) }), e.aSair > 0 && h('i.v', { style: w(e.aSair) }), e.guardado + e.aGuardar > 0 && h('i.p', { style: w(e.guardado + e.aGuardar) })); };
+    const legenda = (atual) => h('div.legenda', { 'aria-hidden': 'true' }, atual && h('span.k1', null, 'Já saiu'), h('span.kv', null, atual ? 'Ainda vai sair' : 'Saídas previstas'), h('span.k2', null, 'Metas'), h('span.kf', null, 'Livre'));
+    const itensDe = (t, l) => l.length > 0 && [h('h2', null, t), h('div.lista', null, [...l].sort((a, b) => (b.valor || 0) - (a.valor || 0)).map((x) => linha(x.nome, null, x.valor)))];
+    const verMes = (e, i) => abrir(`Equilíbrio de ${nomeMes(e.mes)}`, h('div.caixa', null, extratoMes(e, i)), itensDe('Entradas previstas', e.entradas), itensDe(i ? 'Saídas previstas' : 'Ainda vai sair', e.saidas), itensDe('Para as metas', e.metas),
+      h('p.suave.pequeno', { style: 'margin-top:14px' }, 'A compra no cartão conta no mês em que a fatura vence. Gastos do dia a dia que ainda não aconteceram não entram.'));
+    const todas = e0.saiu + e0.aSair + e0.guardado + e0.aGuardar;
+    const sobra = h('section.bloco.sobra', { 'aria-label': 'Equilíbrio do mês' },
+      temConta ? [h('div', null, h('span.suave', null, `Equilíbrio de ${nm(mes)}`), h('div.linha', { style: 'align-items:center;justify-content:flex-start;gap:4px' }, h('span.grande.num' + (e0.fim < 0 ? '.alerta' : ''), null, din(e0.fim)), h('button.olho', { type: 'button', 'aria-label': S.oculto ? 'Mostrar valores' : 'Ocultar valores', onclick: ocultar }, icone(S.oculto ? 'olhoFechado' : 'olho'))),
+        h('p.suave.pequeno', null, e0.fim < 0 ? 'É o que falta para fechar o mês.' : `É o que deve passar para ${nm(F.somaMeses(mes, 1))}.`),
+        e0.disponivel > 0 && h('p', { style: 'margin:12px 0 8px' }, 'Já usaram ', h('strong', null, `${pct(e0.saiu, e0)}%`), ` do disponível: ${din(e0.saiu)} de ${din(e0.disponivel)}.`, todas > e0.saiu && ` Com o que ainda está previsto, ${pct(todas, e0)}%.`), barraUso(e0), legenda(true)),
+        h('div', null, extratoMes(e0, 0), e0.semValor > 0 && h('p.alerta.pequeno', null, e0.semValor === 1 ? '1 conta variável está sem valor e ficou de fora.' : `${e0.semValor} contas variáveis estão sem valor e ficaram de fora.`), h('button.texto', { type: 'button', onclick: () => verMes(e0, 0) }, 'Ver o que está previsto'))]
+        : [h('span.suave', null, `Equilíbrio de ${nm(mes)}`), falta('Cadastre as contas com o saldo de hoje. O equilíbrio parte desse saldo, soma as entradas e desconta as saídas.', 'Cadastrar conta', () => folhaConta())]);
+
+    // Entradas previstas
+    const recebida = (e, m) => S.lancs.find((l) => l.entrada_id === e.id && l.entrada_mes === m), umaConta = (cx) => { const l = S.contas.filter((c) => c.ativa && c.tipo !== 'cartao' && c.caixa_id === cx); return l.length === 1 ? l[0].id : null; };
+    const receber = (e, m) => folhaLanc({ tipo: e.origem_caixa_id ? 'transferencia' : 'receita', data: hoje, descricao: e.nome, valor: e.valor, categoria_id: e.categoria_id, conta_id: umaConta(e.origem_caixa_id || e.caixa_id), conta_destino_id: e.origem_caixa_id ? umaConta(e.caixa_id) : null, entrada_id: e.id, entrada_mes: m, entradaPedida: `${e.id}|${m}`, naturezaPedida: /pr[oó][- ]?labore/i.test(e.nome) ? 'pro_labore' : null, titulo: `Receber ${e.nome}` });
+    const entradas = bloco('Entradas previstas', ['Adicionar', () => folhaEntrada()],
+      previstas.length ? previstas.map((e) => { const m = e.inicio > mes ? e.inicio : mes, r = recebida(e, m); return h('div.item', null, h('button.nu', { type: 'button', 'aria-label': `Editar ${e.nome}`, onclick: () => folhaEntrada(e) }, h('strong', null, e.nome), h('span.suave.pequeno', null, [din(e.valor), r ? `recebida em ${dia(r.data)}` : e.dia ? `prevista para ${dia(F.diaNoMes(m, e.dia))}` : `prevista em ${nm(m)}`, e.origem_caixa_id && `vem de ${de(S.caixas, e.origem_caixa_id).nome}`].filter(Boolean).join(' · '))),
+        r ? h('span.etiqueta', null, 'Recebida') : m === mes && h('button', { type: 'button', onclick: () => receber(e, m) }, 'Recebi')); })
+        : falta('Cadastre salário, pró-labore e outras entradas que se repetem. Sem elas, os próximos meses só mostram saídas.', 'Cadastrar entrada', () => folhaEntrada()));
 
     // 2. Quanto tem em cada conta
     const sal = F.saldos(S.contas, S.lancs, hoje), comSaldo = contas.filter((c) => c.tipo !== 'cartao'), cartoes = contas.filter((c) => c.tipo === 'cartao'), abertas = F.faturasAbertas(S.contas, S.lancs);
@@ -351,15 +386,14 @@ const telas = {
         g.itens.length > 7 && linha(`Outras ${g.itens.length - 7}`, null, soma(g.itens.slice(7), (i) => i.valor), () => { S.mes = mes; ir('mes'); })]
         : falta('Os gastos aparecem aqui por categoria, comparados com o mês anterior, assim que forem lançados.', contas.length ? 'Lançar gasto' : null, () => emBranco()));
 
-    // 5. Meses à frente
-    const fr = F.comprometido(F.somaMeses(mes, 1), 6, cid, S.contas, S.fixas, S.lancs, S.valores, S.sozinhas), topoFr = Math.max(1, ...fr.map((m) => m.fixas + m.parcelas));
-    const verMes = (m) => abrir(`Comprometido em ${nomeMes(m.mes)}`, h('div.lista', null, [...m.itens].sort((a, b) => (b.valor || 0) - (a.valor || 0)).map((i) => linha(i.nome, i.tipo === 'fixas' ? 'Conta fixa' : 'Parcela ou fatura', i.valor))));
-    const frente = bloco('Já comprometido nos próximos meses', null,
-      fr.some((m) => m.itens.length) ? [h('div.legenda', { 'aria-hidden': 'true' }, h('span.k1', null, 'Contas fixas'), h('span.k2', null, 'Parcelas e faturas')),
-        fr.map((m) => { const t = m.fixas + m.parcelas; return h('button.item.cat', { type: 'button', 'aria-label': `${nomeMes(m.mes)}: ${din(t)}, sendo ${din(m.fixas)} de contas fixas e ${din(m.parcelas)} de parcelas e faturas`, onclick: () => verMes(m) },
-          h('div.linha', null, h('span', null, nomeMes(m.mes)), h('strong.num', null, din(t))), h('div.trilho', null, m.fixas > 0 && h('i', { style: `width:${m.fixas / topoFr * 100}%` }), m.parcelas > 0 && h('i.p', { style: `width:${m.parcelas / topoFr * 100}%` }))); }),
-        h('p.suave.pequeno', { style: 'margin:10px 0 0' }, 'Toque em um mês para ver o que entra na soma.' + (fr.some((m) => m.semValor) ? ' Contas de valor variável só entram depois que o valor do mês é informado.' : ''))]
-        : falta('Contas fixas, parcelamentos e compras parceladas no cartão aparecem aqui, mês a mês.', 'Cadastrar conta fixa', () => folhaFixa()));
+    // 5. Próximos meses, com a sobra de um passando para o outro
+    const futuros = eq.slice(1), semV = futuros.some((e) => e.semValor);
+    const frente = bloco('Equilíbrio dos próximos meses', null,
+      temConta || futuros.some((e) => e.entradas.length || e.saidas.length) ? [!previstas.length && h('p.alerta.pequeno', null, 'Nenhuma entrada prevista cadastrada: a projeção só desconta as saídas.'), !temConta && h('p.alerta.pequeno', null, 'Sem contas cadastradas, a projeção parte de zero.'), legenda(false),
+        futuros.map((e, i) => h('button.item.cat', { type: 'button', onclick: () => verMes(e, i + 1) }, h('div.linha', null, h('span', null, nomeMes(e.mes)), h('strong.num' + (e.fim < 0 ? '.alerta' : ''), null, din(e.fim))), barraUso(e),
+          h('span.suave.pequeno', null, `Entra ${din(e.entrou + e.aEntrar)}, sai ${din(e.saiu + e.aSair)}` + (e.aGuardar > 0 ? `, metas ${din(e.aGuardar)}` : '') + (e.disponivel > 0 ? ` · ${pct(e.aSair + e.aGuardar, e)}% do disponível` : '')))),
+        h('p.suave.pequeno', { style: 'margin:10px 0 0' }, 'A sobra de cada mês passa para o seguinte. Toque em um mês para ver a conta.' + (semV ? ' Contas variáveis só entram depois que o valor do mês é informado.' : ''))]
+        : falta('Com as entradas e as contas fixas cadastradas, o painel mostra quanto sobra em cada mês.', 'Cadastrar conta fixa', () => folhaFixa()));
 
     // 6. Metas
     const mt = S.metas.filter((m) => m.ativa && m.caixa_id === cid).map((m) => ({ m, p: F.progressoMeta(m, S.lancs, hoje) })), porMes = soma(mt, (i) => i.p.porMes || 0);
@@ -369,7 +403,7 @@ const telas = {
         porMes > 0 && h('p', { style: 'margin:12px 0 0' }, 'Para cumprir os prazos, separar ', h('strong.num', null, din(porMes)), ' por mês.')]
         : falta('Crie uma meta com valor e prazo para acompanhar o quanto já foi guardado e quanto separar por mês.', 'Criar meta', () => folhaMeta()));
 
-    return [topo('Painel'), escolhaCaixa(), h('div.painel', null, sobra, h('div.colunas', null, saldos, vence, cats, frente, metas))];
+    return [topo('Painel'), escolhaCaixa(), h('div.painel', null, sobra, h('div.colunas', null, frente, entradas, saldos, vence, cats, metas))];
   },
   mes() {
     const r = F.resumoMes(S.mes, S.caixa, S.contas, S.lancs), casa = de(S.caixas, S.caixa).tipo === 'casa';
@@ -382,7 +416,7 @@ const telas = {
       h('button.texto', { type: 'button', onclick: () => ir('painel') }, 'Voltar ao painel'),
       escolhaCaixa(),
       h('div.lista.conta-mes', { style: 'margin-top:8px' }, linha('Entradas', r.entradas), r.recebidoOutros > 0 && linha(casa ? 'Veio das empresas' : 'Veio de outros caixas', r.recebidoOutros), linha('Gastos', -r.gastos),
-        r.enviadoOutros > 0 && linha(casa ? 'Foi para as empresas' : 'Foi para outros caixas', -r.enviadoOutros), r.guardado !== 0 && linha('Metas', -r.guardado), linha('Sobra', r.sobra, '.total')),
+        r.enviadoOutros > 0 && linha(casa ? 'Foi para as empresas' : 'Foi para outros caixas', -r.enviadoOutros), r.guardado !== 0 && linha('Metas', -r.guardado), linha('Entradas menos saídas', r.sobra, '.total')),
       h('h2', null, 'Para onde foi o dinheiro'),
       lista(cats.map(([id, v]) => h('button.item.cat', { type: 'button', onclick: () => abrir(de(S.categorias, id).nome, lista(doMes.filter((l) => l.tipo === 'gasto' && l.categoria_id === id && doCaixa.has(l.conta_id)).map(linhaLanc))) },
         h('div.linha', null, h('span', null, de(S.categorias, id).nome), h('span.num', null, `${din(v)} · ${Math.round(v / r.gastos * 100)}%`)), h('div.barra', null, h('i', { style: `width:${v / maior * 100}%` })))), 'Nenhum gasto neste mês.'),
@@ -462,14 +496,14 @@ function folhaConta(c) {
   const caixa = selecao(caixasAtivas(), c?.caixa_id || S.caixa, { disabled: usada }), tipo = selecao([['conta', 'Conta bancária'], ['cartao', 'Cartão de crédito'], ['dinheiro', 'Dinheiro vivo']], c?.tipo || 'conta', { disabled: !!c, onchange: () => troca() });
   const saldo = h('input', { inputmode: 'decimal', value: c ? F.reais(c.saldo_inicial).replace('R$ ', '') : '', placeholder: '0,00' });
   const fecha = h('input', { type: 'number', min: 1, max: 31, value: c?.dia_fechamento || '' }), vence = h('input', { type: 'number', min: 1, max: 31, value: c?.dia_vencimento || '' });
-  const bSaldo = campo(c ? 'Saldo de partida' : 'Saldo hoje', saldo), bDias = h('div.dupla', null, campo('Dia do fechamento', fecha), campo('Dia do vencimento', vence));
+  const saldoEm = h('input', { type: 'date', value: c?.saldo_em || F.hoje() }), bSaldo = c ? h('div.dupla', null, campo('Saldo informado', saldo), campo('No dia', saldoEm)) : campo('Saldo hoje', saldo), bDias = h('div.dupla', null, campo('Dia do fechamento', fecha), campo('Dia do vencimento', vence));
   const troca = () => { bSaldo.hidden = tipo.value === 'cartao'; bDias.hidden = tipo.value !== 'cartao'; };
   troca();
   formulario(c ? 'Editar conta' : 'Nova conta', [campo('Apelido', nome), campo('Tipo', tipo), campo('De quem é o dinheiro', caixa), bSaldo, bDias, h('p.pequeno.suave', null, 'Use só um apelido. Número de conta, cartão ou senha não entram aqui.')], (erro) => {
     const cartao = tipo.value === 'cartao', s = cartao || !saldo.value.trim() ? 0 : F.centavos(saldo.value);
     if (!nome.value.trim()) return 'Dê um apelido.'; if (Number.isNaN(s)) return 'O saldo não parece um valor.';
     if (cartao && !(fecha.value && vence.value)) return 'Informe os dias de fechamento e vencimento.';
-    return gravar(salvarEm('contas', c, { nome: nome.value.trim(), tipo: tipo.value, caixa_id: caixa.value, saldo_inicial: s, dia_fechamento: cartao ? +fecha.value : null, dia_vencimento: cartao ? +vence.value : null }), 'Conta salva.', erro);
+    return gravar(salvarEm('contas', c, { nome: nome.value.trim(), tipo: tipo.value, caixa_id: caixa.value, saldo_inicial: s, saldo_em: saldoEm.value || F.hoje(), dia_fechamento: cartao ? +fecha.value : null, dia_vencimento: cartao ? +vence.value : null }), 'Conta salva.', erro);
   }, c && arquivar('contas', c));
 }
 function folhaCaixa(c) {
@@ -546,6 +580,24 @@ function folhaFixa(f, repete) {
     if (fm && fm < i) return 'O último mês vem antes do primeiro.';
     return gravar(salvarEm('contas_fixas', f, { nome: nome.value.trim(), valor: v, valor_variavel: varia, lembrete_dia: varia ? +lembrete.value : null, avisar_user: avisar.value || null, parcela_inicial: parc ? +atual.value : null, dia: d.value ? +d.value : null, inicio: i, fim: fm, categoria_id: cat.value || null, pagamento: pg, conta_id: pg === 'manual' ? null : conta.value, caixa_id: pg === 'manual' ? caixa.value : de(S.contas, conta.value).caixa_id }), parc ? 'Parcelamento salvo.' : 'Conta fixa salva.', erro);
   }, f && arquivar('contas_fixas', f));
+}
+function folhaEntrada(e) {
+  const mes = F.mesDe(F.hoje()), txt = (v) => (v ? F.reais(v).replace('R$ ', '') : '');
+  const nome = h('input', { value: e?.nome || '', maxlength: 60, placeholder: 'Salário', autocomplete: 'off' }), valor = h('input', { inputmode: 'decimal', value: txt(e?.valor), placeholder: '0,00' }), d = h('input', { type: 'number', inputmode: 'numeric', min: 1, max: 31, value: e?.dia ?? '' });
+  const rep = selecao([['sempre', 'Todo mês'], ['ate', 'Todo mês até uma data'], ['uma', 'Só uma vez']], !e?.fim ? 'sempre' : e.fim === e.inicio ? 'uma' : 'ate', { onchange: () => pintar() });
+  const inicio = h('input', { type: 'month', value: (e?.inicio || mes).slice(0, 7) }), fim = h('input', { type: 'month', value: e?.fim?.slice(0, 7) || '' });
+  const caixa = selecao(caixasAtivas(), e?.caixa_id || S.caixa, { onchange: () => origens() }), origem = h('select', { onchange: () => pintar() }), cat = selecao(S.categorias.filter((c) => c.tipo === 'receita' && c.ativa).map((c) => [c.id, c.nome]), e?.categoria_id, {}, 'Escolher ao receber');
+  const rInicio = document.createTextNode(''), bFim = campo('Último mês', fim), bCat = campo('Categoria', cat);
+  const origens = () => { const antes = origem.value || e?.origem_caixa_id || ''; origem.replaceChildren(h('option', { value: '' }, 'De fora: cliente, empregador'), ...caixasAtivas().filter(([id]) => id !== caixa.value).map(([v, t]) => h('option', { value: v }, `Do caixa ${t}`))); origem.value = antes === caixa.value ? '' : antes; if (origem.selectedIndex < 0) origem.value = ''; pintar(); };
+  const pintar = () => { bFim.hidden = rep.value !== 'ate'; bCat.hidden = !!origem.value; rInicio.data = rep.value === 'uma' ? 'Mês' : 'Primeiro mês'; };
+  origens();
+  formulario(e ? 'Editar entrada prevista' : 'Nova entrada prevista', [campo('Nome', nome), campo('Valor', valor), campo('Repete', rep), h('div.dupla', null, campo('Dia que cai (opcional)', d), h('label', null, rInicio, inicio)), bFim, S.caixas.length > 1 && [campo('Entra em qual caixa', caixa), campo('De onde vem', origem)], bCat,
+    h('p.pequeno.suave', null, 'Entra na projeção do painel. Quando o dinheiro cair, toque em Recebi ou lance a entrada, e o previsto vira realizado.')], (erro) => {
+    const v = F.centavos(valor.value), i = inicio.value + '-01', fm = rep.value === 'uma' ? i : rep.value === 'ate' ? fim.value + '-01' : null, mesOk = (m) => /^\d{4}-\d{2}-01$/.test(m);
+    if (!nome.value.trim()) return 'Dê um nome.'; if (!(v > 0)) return 'Informe o valor.'; if (d.value && !(Number.isInteger(+d.value) && +d.value >= 1 && +d.value <= 31)) return 'O dia vai de 1 a 31.';
+    if (!mesOk(i) || (fm && !mesOk(fm))) return 'Informe o mês.'; if (fm && fm < i) return 'O último mês vem antes do primeiro.';
+    return gravar(salvarEm('entradas_previstas', e, { nome: nome.value.trim(), valor: v, dia: d.value ? +d.value : null, inicio: i, fim: fm, caixa_id: caixa.value, origem_caixa_id: origem.value || null, categoria_id: origem.value ? null : cat.value || null }), 'Entrada prevista salva.', erro);
+  }, e && arquivar('entradas_previstas', e));
 }
 function folhaValor(i) {
   const valor = h('input', { inputmode: 'decimal', value: i.valor ? F.reais(i.valor).replace('R$ ', '') : '', placeholder: '0,00', required: true });
@@ -625,7 +677,7 @@ function exportarCSV() {
   const linhas = S.lancs.map((l) => { const c = de(S.contas, l.conta_id); return [l.data.split('-').reverse().join('/'), TIPOS[l.tipo], (l.valor / 100).toFixed(2).replace('.', ','), l.descricao, de(S.categorias, l.categoria_id)?.nome, c?.nome, de(S.contas, l.conta_destino_id)?.nome, FORMAS[l.forma], l.parcelas ? `${l.parcela} de ${l.parcelas}` : '', de(S.metas, l.meta_id)?.nome, NATUREZAS[l.natureza], de(S.caixas, c?.caixa_id)?.nome, pessoa(l.criado_por)]; });
   baixar(`contas-${F.hoje()}.csv`, '\ufeff' + [['Data', 'Tipo', 'Valor', 'Descrição', 'Categoria', 'Conta', 'Destino', 'Forma', 'Parcela', 'Meta', 'Entre caixas', 'Caixa', 'Quem lançou'], ...linhas].map((l) => l.map(cel).join(';')).join('\r\n'), 'text/csv');
 }
-function exportarTudo() { const { membros, fotos, caixas, contas, categorias, metas, fixas, valores, sozinhas, lancs } = S; baixar(`contas-copia-${F.hoje()}.json`, JSON.stringify({ versao: 1, membros, fotos, caixas, contas, categorias, metas, contas_fixas: fixas, valores_mes: valores, lancadas_sozinhas: sozinhas, lancamentos: lancs }, null, 1), 'application/json'); }
+function exportarTudo() { const { membros, fotos, entradas, caixas, contas, categorias, metas, fixas, valores, sozinhas, lancs } = S; baixar(`contas-copia-${F.hoje()}.json`, JSON.stringify({ versao: 1, membros, fotos, entradas_previstas: entradas, caixas, contas, categorias, metas, contas_fixas: fixas, valores_mes: valores, lancadas_sozinhas: sozinhas, lancamentos: lancs }, null, 1), 'application/json'); }
 
 /* ---------- entrada ---------- */
 function telaEntrar(modo = 'entrar') {
