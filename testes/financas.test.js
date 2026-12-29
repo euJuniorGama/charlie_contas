@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import * as f from '../public/financas.js';
+import * as f from '../docs/financas.js';
 const eq = assert.deepEqual;
 test('valores', () => { eq(f.centavos('1.234,56'), 123456); eq(f.centavos('19.99'), 1999); eq(f.centavos('1.500'), 150000); eq(f.centavos('-50'), -5000); eq(f.centavos('abc'), NaN); eq(f.reais(123456), 'R$ 1.234,56'); });
 test('meses', () => { eq(f.somaMeses('2026-12-31', 2), '2027-02-28'); eq(f.somaMeses('2026-01-15', -1), '2025-12-15'); });

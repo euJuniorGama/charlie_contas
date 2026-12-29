@@ -2,6 +2,9 @@ import { SUPABASE_URL, SUPABASE_CHAVE } from './config.js';
 import * as F from './financas.js';
 import { interpretar, naturezaEntre, normal } from './leitor.js';
 
+// O GitHub Pages não permite cabeçalho contra moldura; então o app se recusa a abrir dentro de outro site.
+if (window.top !== window.self) throw new Error('Abra o app direto no endereço dele.');
+
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_CHAVE);
 const app = document.getElementById('app'), folha = document.getElementById('folha');
 const S = { eu: null, aba: 'lancar', mes: F.mesDe(F.hoje()), caixa: null, rascunho: '', membros: [], caixas: [], contas: [], categorias: [], metas: [], fixas: [], lancs: [] };
@@ -304,7 +307,7 @@ const caixasAtivas = () => S.caixas.filter((c) => c.ativa).map((c) => [c.id, c.n
 
 function folhaConta(c) {
   const usada = c && S.lancs.some((l) => l.conta_id === c.id || l.conta_destino_id === c.id);
-  const nome = h('input', { value: c?.nome || '', maxlength: 60, required: true, placeholder: 'Nubank Júnior', autocomplete: 'off' });
+  const nome = h('input', { value: c?.nome || '', maxlength: 60, required: true, placeholder: 'Nubank Ana', autocomplete: 'off' });
   const caixa = selecao(caixasAtivas(), c?.caixa_id || S.caixa, { disabled: usada }), tipo = selecao([['conta', 'Conta bancária'], ['cartao', 'Cartão de crédito'], ['dinheiro', 'Dinheiro vivo']], c?.tipo || 'conta', { disabled: !!c, onchange: () => troca() });
   const saldo = h('input', { inputmode: 'decimal', value: c ? F.reais(c.saldo_inicial).replace('R$ ', '') : '', placeholder: '0,00' });
   const fecha = h('input', { type: 'number', min: 1, max: 31, value: c?.dia_fechamento || '' }), vence = h('input', { type: 'number', min: 1, max: 31, value: c?.dia_vencimento || '' });

@@ -1,9 +1,9 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { interpretar, naturezaEntre } from '../public/leitor.js';
+import { interpretar, naturezaEntre } from '../docs/leitor.js';
 const c = (id, nome, tipo, caixa_id = 'casa') => ({ id, nome, tipo, caixa_id, ativa: true });
 const ctx = {
   hoje: '2026-12-28',
-  contas: [c('nuc', 'Nubank Júnior', 'conta'), c('nux', 'Nubank cartão', 'cartao'), c('ita', 'Itaú Cíntia', 'conta'), c('c6', 'C6', 'conta', 'emp'), c('din', 'Carteira', 'dinheiro')],
+  contas: [c('nuc', 'Nubank Ana', 'conta'), c('nux', 'Nubank cartão', 'cartao'), c('ita', 'Itaú Bia', 'conta'), c('c6', 'C6', 'conta', 'emp'), c('din', 'Carteira', 'dinheiro')],
   categorias: [{ id: 'mer', nome: 'Mercado', tipo: 'gasto', ativa: true, palavras: ['mercado'] }, { id: 'com', tipo: 'gasto', ativa: true, palavras: ['mercado livre'] }, { id: 'tra', tipo: 'gasto', ativa: true, palavras: ['uber', '99'] }, { id: 'sal', tipo: 'receita', ativa: true, palavras: ['salario'] }],
   metas: [{ id: 'cas', nome: 'Casamento', ativa: true }, { id: 'via', nome: 'Viagem', ativa: true }],
 };
