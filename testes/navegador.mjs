@@ -7,7 +7,7 @@ const b64 = (o) => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)).to
 const jwt = (sub, role = 'authenticated') => { const c = b64({ alg: 'HS256', typ: 'JWT' }) + '.' + b64({ sub, role, aud: 'authenticated', exp: Math.floor(Date.now() / 1000) + 3600 }); return c + '.' + crypto.createHmac('sha256', SEG).update(c).digest('base64url'); };
 const srv = http.createServer((q, r) => { const f = path.join(raiz, q.url === '/' ? 'index.html' : q.url.split('?')[0]); if (!fs.existsSync(f)) return r.writeHead(404).end(); r.writeHead(200, { 'content-type': { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png' }[path.extname(f)] || 'application/octet-stream' }).end(fs.readFileSync(f)); }).listen(8123);
 
-sql(`truncate auth.users cascade; delete from lancamentos; delete from contas_fixas; delete from metas; delete from contas; delete from caixas where tipo='empresa'; delete from convites; update categorias set palavras = array_remove(palavras,'geladeira');
+sql(`update config_push set publica='BPp0', privada='x' where publica is null; truncate auth.users cascade; delete from lancamentos; delete from avisos_enviados; delete from valores_mes; delete from contas_fixas; delete from metas; delete from contas; delete from caixas where tipo='empresa'; delete from convites; update categorias set palavras = array_remove(palavras,'geladeira');
 insert into convites(codigo_hash) values (encode(sha256('ABCD1234EFGH'),'hex')); insert into auth.users(email,senha) values('estranho@x.com','12345678')`);
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': '*' };
 async function rota(route) {
@@ -31,19 +31,30 @@ async function rota(route) {
     if (ok !== 'novo') return j(200, { email: sql(`update auth.users set senha='${b.senha}' where id='${ok}' returning email`) });
     const id = sql(`insert into auth.users(email,senha) values('${b.email}','${b.senha}') returning id`); sql(`insert into membros values('${id}','${b.nome}')`); return j(200, { email: b.email });
   }
+  if (u.pathname.endsWith('/functions/v1/avisos')) return j(200, { aparelhos: 1 });
   return j(200, {});
 }
 const nav = await chromium.launch(), falhas = [];
 async function abrirApp(esquema = 'light') {
-  const cx = await nav.newContext({ viewport: { width: 390, height: 844 }, colorScheme: esquema, locale: 'pt-BR', acceptDownloads: true }), p = await cx.newPage();
+  const cx = await nav.newContext({ viewport: { width: 390, height: 844 }, colorScheme: esquema, locale: 'pt-BR', acceptDownloads: true, serviceWorkers: 'block' }), p = await cx.newPage(); p.setDefaultTimeout(8000);
+  await p.addInitScript(simularPush);
   p.on('pageerror', (e) => falhas.push('pageerror ' + e.message)); p.on('console', (m) => m.type() === 'error' && !/40[03]/.test(m.text()) && falhas.push(m.text()));
   await p.route('https://guoyvyfygdurpgcqnkkm.supabase.co/**', rota); await p.goto('http://localhost:8123/'); return p;
+}
+// Navegador de teste não tem serviço de push: imita só a inscrição do aparelho.
+function simularPush() {
+  let ins = null, perm = 'default';
+  const pushManager = { getSubscription: async () => ins, subscribe: async (o) => { if (!(o.applicationServerKey instanceof Uint8Array)) throw new Error('chave'); return (ins = { endpoint: 'https://push.exemplo/1', toJSON: () => ({ endpoint: 'https://push.exemplo/1', keys: { p256dh: 'p', auth: 'a' } }), unsubscribe: async () => { ins = null; } }); } };
+  const reg = { pushManager };
+  Object.defineProperty(navigator, 'serviceWorker', { value: { register: async () => reg, ready: Promise.resolve(reg), getRegistration: async () => reg, addEventListener() {} } });
+  Object.defineProperty(window, 'Notification', { value: { get permission() { return perm; }, requestPermission: async () => (perm = 'granted') } });
+  navigator.setAppBadge = async (n) => { window.numeroIcone = n; }; navigator.clearAppBadge = async () => { window.numeroIcone = 0; };
 }
 const foto = (p, n) => p.screenshot({ path: `${fotos}/${n}.png` });
 const bt = (p, n, ex = true) => p.getByRole('button', { name: n, exact: ex });
 const folha = (p) => p.locator('#folha');
 const salvar = async (p) => { await folha(p).locator('button[type=submit]').click(); await folha(p).waitFor({ state: 'hidden', timeout: 5000 }).catch(async () => { await foto(p, 'erro'); throw new Error('não salvou: ' + await folha(p).locator('.erro').innerText()); }); };
-const aba = (p, n) => p.locator('nav.abas').getByRole('button', { name: n, exact: true }).click();
+const aba = (p, n) => p.locator('nav.abas').getByRole('button', { name: new RegExp('^' + n) }).click();
 
 const p = await abrirApp();
 await bt(p, 'Tenho um código').click(); await foto(p, '01-cadastro');
@@ -70,7 +81,7 @@ await aba(p, 'Metas'); await bt(p, 'Nova meta').click(); await folha(p).getByLab
 await aba(p, 'Lançar'); await lancar('guardei 1000 casamento itaú');
 await aba(p, 'Metas'); await foto(p, '05-metas');
 await bt(p, 'Tirar').click(); await folha(p).getByLabel('Valor').fill('2000'); await folha(p).getByLabel('Entra em').selectOption({ label: 'Itaú Ana' }); await folha(p).locator('button[type=submit]').click(); await folha(p).getByText('A meta não tem esse valor guardado.').waitFor(); await bt(p, 'Fechar').click();
-await aba(p, 'A vencer'); await bt(p, 'Nova conta').click(); await folha(p).getByLabel('Nome').fill('Aluguel'); await folha(p).getByLabel('Valor').fill('1500'); await folha(p).getByLabel('Dia do vencimento').fill('5'); await folha(p).getByLabel('Categoria').selectOption({ label: 'Moradia' }); await salvar(p); await foto(p, '06-vencer');
+await aba(p, 'A vencer'); await bt(p, 'Nova conta fixa').click(); await folha(p).getByLabel('Nome').fill('Aluguel'); await folha(p).getByLabel('Valor', { exact: true }).fill('1500'); await folha(p).getByLabel('Dia do vencimento').fill('5'); await folha(p).getByLabel('Categoria').selectOption({ label: 'Moradia' }); await salvar(p); await foto(p, '06-vencer');
 const pagarItem = (n) => p.locator('.item', { hasText: n }).getByRole('button', { name: 'Pagar', exact: true }).first().click();
 await pagarItem('Aluguel'); await folha(p).getByLabel('Conta ou cartão').selectOption({ label: 'Itaú Ana' }); await salvar(p);
 await pagarItem('Fatura Nubank'); assert.equal(await folha(p).getByLabel('Valor').inputValue(), '300,00'); await folha(p).getByLabel('Sai de').selectOption({ label: 'Itaú Ana' }); await salvar(p);
@@ -91,10 +102,32 @@ await bt(p, 'Convidar pessoa').click(); const cod = await folha(p).locator('.cod
 const c = await abrirApp('dark'); await bt(c, 'Tenho um código').click(); await cad(c, cod, 'Bia', 'c@x.com', 'senha5678'); await c.getByText('Mercado').first().waitFor(); await foto(c, '10-escuro');
 await c.getByLabel('O que você gastou?').fill('farmácia 45 pix nubank'); await bt(c, 'Lançar').first().click(); await salvar(c); assert.equal(sql("select m.nome from lancamentos l join membros m on m.user_id=l.criado_por where descricao='Farmácia'"), 'Bia');
 await bt(p, 'Fechar').click(); await p.reload(); await p.getByText('Farmácia').first().waitFor(); await p.getByLabel('O que você gastou?').fill('padaria 32,50 pix itaú'); await foto(p, '11-entrada'); await bt(p, 'Lançar').first().click(); await foto(p, '12-entrada-confere'); await bt(p, 'Fechar').click();
+// lançar com o campo vazio
+const esteMes = await p.evaluate(() => new Date().toLocaleDateString('en-CA').slice(0, 7));
+// conta com dia que já passou começa no mês seguinte
+if (new Date().getDate() > 1) { await bt(p, 'Nova conta fixa').click(); await folha(p).getByLabel('Dia do vencimento').fill('1'); assert.notEqual(await folha(p).getByLabel('Primeiro mês').inputValue(), esteMes); await bt(p, 'Fechar').click(); }
+await p.getByLabel('O que você gastou?').fill(''); await bt(p, 'Lançar').first().click(); await folha(p).getByText('Novo lançamento').waitFor(); assert.equal(await folha(p).getByLabel('Valor').inputValue(), ''); assert.equal(await folha(p).getByLabel('Conta ou cartão').inputValue(), ''); await foto(p, '13-em-branco');
+await folha(p).getByLabel('Valor').fill('70'); await folha(p).getByLabel('Descrição').fill('Feira'); await folha(p).getByLabel('Conta ou cartão').selectOption({ label: 'Itaú Ana' }); await folha(p).getByLabel('Categoria').selectOption({ label: 'Mercado' }); await salvar(p); assert.equal(sql("select valor from lancamentos where descricao='Feira'"), '7000');
+// conta variável, só para a Bia: lembrete no dia 1 garante que já está valendo
+await bt(p, 'Nova conta fixa').click(); await folha(p).getByLabel('Nome').fill('Luz'); await folha(p).getByLabel('O valor é').selectOption('varia'); await folha(p).getByLabel('Dia do vencimento').fill('28'); await folha(p).getByLabel('Primeiro mês').fill(esteMes); assert.equal(await folha(p).getByLabel('Dia do lembrete para colocar o valor').inputValue(), '30');
+assert.match(await folha(p).innerText(), /Todo dia 30, o app pede o valor da conta que vence no dia 28 do mês seguinte/); await folha(p).getByLabel('Dia do lembrete para colocar o valor').fill('1'); await folha(p).getByLabel('Quem recebe os avisos').selectOption({ label: 'Bia' }); await folha(p).getByLabel('Categoria').selectOption({ label: 'Moradia' }); await foto(p, '14-variavel'); await salvar(p);
+assert.equal(sql("select valor is null and valor_variavel and lembrete_dia=1 and avisar_user=(select user_id from membros where nome='Bia') from contas_fixas where nome='Luz'"), 't');
+// parcelamento já na 3ª de 10
+await bt(p, 'Novo parcelamento').click(); await folha(p).getByLabel('Nome').fill('Sofá'); await folha(p).getByLabel('Valor de cada parcela').fill('250'); await folha(p).getByLabel('Próxima parcela a pagar').fill('3'); await folha(p).getByLabel('Dia do vencimento').fill('15'); await folha(p).getByLabel('Mês dessa parcela').fill(esteMes); await folha(p).locator('button[type=submit]').click(); await folha(p).getByText('Confira as parcelas').waitFor(); await folha(p).getByLabel('Total de parcelas').fill('10'); await foto(p, '15-parcelamento'); await salvar(p);
+assert.equal(sql("select fim = (inicio + interval '7 months')::date from contas_fixas where nome='Sofá'"), 't');
+await aba(p, 'A vencer'); await p.getByText('Sofá 3/10').waitFor(); await p.getByText('Sofá 4/10').waitFor(); await foto(p, '16-vencer');
+await p.locator('.item', { hasText: 'Luz' }).getByRole('button', { name: 'Colocar valor' }).first().click(); await folha(p).getByLabel('Valor do mês').fill('183,40'); await salvar(p); assert.equal(sql('select valor from valores_mes'), '18340');
+await pagarItem('Luz'); assert.equal(await folha(p).getByLabel('Valor').inputValue(), '183,40'); await folha(p).getByLabel('Conta ou cartão').selectOption({ label: 'Itaú Ana' }); await salvar(p); assert.equal(sql("select valor from lancamentos where descricao='Luz'"), '18340');
+// ligar avisos, número no ícone, desligar
+await c.reload(); await bt(c, 'Ligar avisos neste aparelho').click(); await c.getByText('Enviei um aviso de teste.').waitFor(); assert.equal(sql("select m.nome from aparelhos a join membros m using (user_id)"), 'Bia');
+const espera = Number(sql("select count(distinct (conta_fixa_id, competencia)) from pendencias((now() at time zone 'America/Sao_Paulo')::date) where user_id=(select user_id from membros where nome='Bia')")); await c.reload(); await c.locator('nav.abas').waitFor(); assert.equal(await c.evaluate(() => window.numeroIcone), espera); await foto(c, '17-chamada');
+await bt(c, 'Ajustes').click(); await bt(c, 'Ligar avisos neste aparelho').click(); await bt(c, 'Desligar').click(); await bt(c, 'Ligar avisos neste aparelho').waitFor(); assert.equal(sql('select count(*) from aparelhos'), '0');
 // estranho logado e anônimo não veem nem gravam nada
 const api = (cam, tok, op = {}) => fetch('http://127.0.0.1:3055/' + cam, { ...op, headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) } });
 const est = jwt(sql("select id from auth.users where email='estranho@x.com'")), eu = jwt(sql("select user_id from membros where nome='Ana'"));
-for (const t of ['lancamentos', 'contas', 'caixas', 'categorias', 'metas', 'contas_fixas', 'membros']) { assert.deepEqual(await (await api(t, est)).json(), [], t); assert.ok((await api(t)).status >= 400, t); }
+for (const t of ['lancamentos', 'contas', 'caixas', 'categorias', 'metas', 'contas_fixas', 'membros', 'valores_mes']) { assert.deepEqual(await (await api(t, est)).json(), [], t); assert.ok((await api(t)).status >= 400, t); }
+for (const t of ['aparelhos', 'avisos_enviados', 'config_push?select=privada', 'config_push?select=segredo']) assert.ok((await api(t, eu)).status >= 400, t);
+assert.deepEqual(await (await api('rpc/pendencias', est, { method: 'POST', body: '{"hoje":"2027-01-01"}' })).json(), []); assert.ok((await api('rpc/registrar_aparelho', est, { method: 'POST', body: '{"p_endpoint":"https://x","p_p256dh":"a","p_auth":"b"}' })).status >= 400);
 assert.ok((await api('convites', est)).status >= 400); assert.ok((await api('convites', eu)).status >= 400);
 assert.ok((await api('caixas', est, { method: 'POST', body: '{"nome":"x","tipo":"empresa"}' })).status >= 400);
 assert.ok((await api('membros', eu, { method: 'POST', body: '{"nome":"x"}' })).status >= 400);

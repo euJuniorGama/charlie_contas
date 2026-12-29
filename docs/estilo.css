@@ -62,3 +62,6 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 .topo > h2 { margin: 0; }
 main > .topo ~ .topo { margin-top: 20px !important; }
+.chamada { display: block; text-align: left; margin-top: 16px; background: var(--alerta-claro); border-color: transparent; color: var(--alerta); }
+.chamada strong, .chamada span { display: block; font-weight: 400; } .chamada strong { font-weight: 650; }
+.numero { display: inline-block; min-width: 20px; margin-left: 5px; padding: 0 6px; border-radius: 10px; background: var(--alerta); color: var(--fundo); font-size: .78rem; line-height: 20px; font-weight: 650; }

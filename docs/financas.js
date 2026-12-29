@@ -113,15 +113,21 @@ export function faturasAbertas(contas, lancs) {
   }).sort((a, b) => a.vencimento.localeCompare(b.vencimento));
 }
 
-// Tudo que está em aberto até o fim do mês informado, incluindo o que atrasou.
-export function aVencer(ateMes, contas, fixas, lancs) {
+const mesesEntre = (de, ate) => { const [a, m] = partes(de), [b, n] = partes(ate); return (b - a) * 12 + n - m; };
+// "Sofá 3/10" nos parcelamentos; nas outras contas, só o nome.
+export const nomeNoMes = (c, mes) => (c.parcela_inicial ? `${c.nome} ${c.parcela_inicial + mesesEntre(c.inicio, mes)}/${c.parcela_inicial + mesesEntre(c.inicio, c.fim)}` : c.nome);
+export const totalParcelas = (c) => c.parcela_inicial + mesesEntre(c.inicio, c.fim);
+
+// Tudo que está em aberto até o fim do mês informado, incluindo o que atrasou. Valor nulo = conta variável ainda sem o valor do mês.
+export function aVencer(ateMes, contas, fixas, lancs, valores = []) {
   const pagas = new Set(lancs.filter((l) => l.conta_fixa_id).map((l) => l.conta_fixa_id + l.competencia));
+  const informado = new Map(valores.map((v) => [v.conta_fixa_id + v.competencia, v.valor]));
   const itens = faturasAbertas(contas, lancs).filter((f) => f.fatura <= ateMes)
     .map((f) => ({ tipo: 'fatura', nome: 'Fatura ' + f.conta.nome, valor: f.valor, vencimento: f.vencimento, caixa_id: f.conta.caixa_id, fatura: f }));
   for (const c of fixas) {
     if (!c.ativa) continue;
     for (let m = c.inicio; m <= ateMes && (!c.fim || m <= c.fim); m = somaMeses(m, 1)) {
-      if (!pagas.has(c.id + m)) itens.push({ tipo: 'fixa', nome: c.nome, valor: c.valor, vencimento: diaNoMes(m, c.dia), caixa_id: c.caixa_id, fixa: c, competencia: m });
+      if (!pagas.has(c.id + m)) itens.push({ tipo: 'fixa', nome: nomeNoMes(c, m), valor: informado.get(c.id + m) ?? c.valor ?? null, vencimento: diaNoMes(m, c.dia), caixa_id: c.caixa_id, fixa: c, competencia: m });
     }
   }
   return itens.sort((a, b) => a.vencimento.localeCompare(b.vencimento));

@@ -7,7 +7,7 @@ if (window.top !== window.self) throw new Error('Abra o app direto no endereço 
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_CHAVE);
 const app = document.getElementById('app'), folha = document.getElementById('folha');
-const S = { eu: null, aba: 'lancar', mes: F.mesDe(F.hoje()), caixa: null, rascunho: '', membros: [], caixas: [], contas: [], categorias: [], metas: [], fixas: [], lancs: [] };
+const S = { eu: null, aba: 'lancar', mes: F.mesDe(F.hoje()), caixa: null, rascunho: '', membros: [], caixas: [], contas: [], categorias: [], metas: [], fixas: [], valores: [], pendencias: [], lancs: [] };
 
 const TIPOS = { gasto: 'Gasto', receita: 'Entrada', transferencia: 'Transferência', pagamento_fatura: 'Pagamento de fatura', meta: 'Guardar na meta', resgate: 'Tirar da meta' };
 const FORMAS = { pix: 'Pix', debito: 'Débito', dinheiro: 'Dinheiro', boleto: 'Boleto', transferencia: 'Transferência', credito: 'Crédito' };
@@ -54,13 +54,17 @@ async function tudo(tabela, ordem) {
   }
 }
 async function carregar() {
-  const [membros, caixas, contas, categorias, metas, fixas, lancs] = await Promise.all([
+  const [membros, caixas, contas, categorias, metas, fixas, lancs, valores, pendencias] = await Promise.all([
     tudo('membros', ['criado_em', 'user_id']), tudo('caixas', ['criado_em', 'id']), tudo('contas', ['nome', 'id']), tudo('categorias', ['nome', 'id']),
     tudo('metas', ['criado_em', 'id']), tudo('contas_fixas', ['dia', 'id']), tudo('lancamentos', ['data', 'criado_em', 'id']),
+    tudo('valores_mes', ['competencia', 'conta_fixa_id']), q(db.rpc('pendencias', { hoje: F.hoje() })),
   ]);
-  Object.assign(S, { membros, caixas, contas, categorias, metas, fixas, lancs: lancs.reverse() });
+  Object.assign(S, { membros, caixas, contas, categorias, metas, fixas, valores, lancs: lancs.reverse(), pendencias: pendencias.filter((p) => p.user_id === S.eu) });
+  numeroNoIcone(qtdPendente());
   if (!de(S.caixas, S.caixa)) S.caixa = caixas.find((c) => c.tipo === 'casa')?.id;
 }
+const qtdPendente = () => new Set(S.pendencias.map((p) => p.conta_fixa_id + p.competencia)).size;
+function numeroNoIcone(n) { if (navigator.setAppBadge) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); }
 // Executa uma gravação, recarrega e fecha a folha. Em erro, mostra e mantém o que foi digitado.
 async function gravar(fn, ok, erroEl) {
   const botoes = [...folha.querySelectorAll('button')]; botoes.forEach((b) => { b.disabled = true; });
@@ -223,10 +227,12 @@ const telas = {
       h('p.suave', { style: 'margin:0' }, `Sobra da casa em ${MESES[F.partes(mes)[1] - 1]}`),
       h('div.grande.num' + (r.sobra < 0 ? '.alerta' : ''), null, F.reais(r.sobra)),
       h('p.suave.pequeno', null, `${F.reais(r.entradas + r.recebidoOutros)} entraram, ${F.reais(r.gastos)} gastos, ${F.reais(r.guardado)} para metas`),
+      avisoPendencias(), convitePush(),
       S.contas.length ? [
-        h('form.lancar', { onsubmit: (e) => { e.preventDefault(); if (entrada.value.trim()) lancarTexto(entrada.value.trim()); } }, entrada, h('button.principal', { type: 'submit' }, 'Lançar')),
+        h('form.lancar', { onsubmit: (e) => { e.preventDefault(); const t = entrada.value.trim(); if (t) lancarTexto(t); else folhaLanc({ tipo: 'gasto', data: F.hoje(), descricao: '', titulo: 'Novo lançamento' }); } }, entrada, h('button.principal', { type: 'submit' }, 'Lançar')),
         h('div.fichas', null, ['pix', 'crédito', 'débito', 'ontem', ...new Set(S.contas.filter((c) => c.ativa).map((c) => c.nome))].map((p) => h('button', { type: 'button', onclick: () => somar(p) }, p))),
-        h('p.suave.pequeno', { style: 'margin-top:8px' }, 'Também entende: "geladeira 3000 10x crédito", "recebi 5000 salário", "guardei 300 casamento", "transferi 500 do itaú para nubank".'),
+        h('p.suave.pequeno', { style: 'margin-top:8px' }, 'Também entende: "geladeira 3000 10x crédito", "recebi 5000 salário", "guardei 300 casamento", "transferi 500 do itaú para nubank". Toque em Lançar com o campo vazio para preencher tudo na mão.'),
+        h('div.acoes', null, h('button', { type: 'button', onclick: () => folhaFixa() }, 'Nova conta fixa'), h('button', { type: 'button', onclick: () => folhaFixa(null, 'parcelas') }, 'Novo parcelamento')),
       ] : h('div.caixa', { style: 'margin-top:20px' }, h('p', null, 'Para começar, cadastre as contas e os cartões que vocês usam.'), h('button.principal.cheio', { type: 'button', onclick: () => folhaConta() }, 'Cadastrar primeira conta')),
       h('h2', null, 'Últimos lançamentos'), lista(recentes.map(linhaLanc), 'Nada lançado ainda.')];
   },
@@ -263,20 +269,22 @@ const telas = {
         : h('div.lista', null, h('p.vazio', null, 'Crie a primeira meta com valor e prazo. O app calcula quanto separar por mês.'))];
   },
   vencer() {
-    const hoje = F.hoje(), prox = F.somaMeses(F.mesDe(hoje), 1), itens = F.aVencer(prox, S.contas, S.fixas, S.lancs);
+    const hoje = F.hoje(), prox = F.somaMeses(F.mesDe(hoje), 1), itens = F.aVencer(prox, S.contas, S.fixas, S.lancs, S.valores);
     const depois = F.faturasAbertas(S.contas, S.lancs).filter((f) => f.fatura > prox).reduce((s, f) => s + f.valor, 0);
     const pagar = (i) => i.tipo === 'fatura'
       ? folhaLanc({ tipo: 'pagamento_fatura', data: hoje, descricao: '', valor: i.valor, conta_destino_id: i.fatura.cartao, fatura: i.fatura.fatura, titulo: 'Pagar fatura' })
       : folhaLanc({ tipo: 'gasto', data: hoje, descricao: i.nome, valor: i.valor, categoria_id: i.fixa.categoria_id, conta_fixa_id: i.fixa.id, competencia: i.competencia, titulo: 'Pagar ' + i.nome });
     const bloco = (t, l) => l.length > 0 && [h('h2', null, `${t}: ${F.reais(l.reduce((s, i) => s + i.valor, 0))}`), h('div.lista', null, l.map((i) => h('div.item', null,
-      h('div', null, h('strong', null, i.nome), h('span.pequeno' + (i.vencimento < hoje ? '.alerta' : '.suave'), null, [(i.vencimento < hoje ? 'Venceu ' : 'Vence ') + dia(i.vencimento), i.tipo === 'fatura' && (hoje < i.fatura.fechamento ? `fecha ${dia(i.fatura.fechamento)}` : 'fechada'), i.caixa_id !== S.caixas.find((c) => c.tipo === 'casa').id && de(S.caixas, i.caixa_id).nome].filter(Boolean).join(' · ')), h('div.num', null, F.reais(i.valor))),
-      h('button', { type: 'button', onclick: () => pagar(i) }, 'Pagar'))))];
+      h('div', null, h('strong', null, i.nome), h('span.pequeno' + (i.vencimento < hoje ? '.alerta' : '.suave'), null, [(i.vencimento < hoje ? 'Venceu ' : 'Vence ') + dia(i.vencimento), i.tipo === 'fatura' && (hoje < i.fatura.fechamento ? `fecha ${dia(i.fatura.fechamento)}` : 'fechada'), i.caixa_id !== S.caixas.find((c) => c.tipo === 'casa').id && de(S.caixas, i.caixa_id).nome].filter(Boolean).join(' · ')), h('div.num', null, i.valor == null ? 'Valor a informar' : F.reais(i.valor))),
+      i.valor == null ? h('button.principal', { type: 'button', onclick: () => folhaValor(i) }, 'Colocar valor')
+        : h('div.direita', null, h('button', { type: 'button', onclick: () => pagar(i) }, 'Pagar'), i.fixa?.valor_variavel && h('button.texto.pequeno', { type: 'button', style: 'display:block;margin-left:auto', onclick: () => folhaValor(i) }, 'Mudar valor')))))];
     const mes = F.mesDe(hoje);
-    return [topo('A vencer', h('button', { type: 'button', onclick: () => folhaFixa() }, 'Nova conta')),
+    return [topo('A vencer', h('button', { type: 'button', onclick: () => folhaFixa() }, 'Nova conta fixa')),
       itens.length ? [bloco('Atrasadas', itens.filter((i) => i.vencimento < hoje)), bloco(`Ainda em ${MESES[F.partes(mes)[1] - 1]}`, itens.filter((i) => i.vencimento >= hoje && F.mesDe(i.vencimento) === mes)), bloco(MESES[F.partes(prox)[1] - 1][0].toUpperCase() + MESES[F.partes(prox)[1] - 1].slice(1), itens.filter((i) => i.vencimento >= prox))]
         : h('div.lista', null, h('p.vazio', null, 'Nada a vencer até o fim do mês que vem.')),
       depois > 0 && h('p.suave', { style: 'margin-top:16px' }, `Faturas seguintes já somam ${F.reais(depois)} em parcelas.`),
-      h('h2', null, 'Contas cadastradas'), lista(S.fixas.filter((f) => f.ativa).map((f) => h('button.item', { type: 'button', onclick: () => folhaFixa(f) }, h('div', null, h('strong', null, f.nome), h('span.suave.pequeno', null, f.fim === f.inicio ? `Só em ${nomeMes(f.inicio)}, dia ${f.dia}` : `Todo dia ${f.dia}` + (f.fim ? ` até ${nomeMes(f.fim)}` : ''))), h('span.num', null, F.reais(f.valor)))), 'Cadastre aluguel, luz, internet e o que mais se repete.')];
+      h('div.topo', { style: 'margin:0' }, h('h2', null, 'Contas fixas e parcelamentos'), h('button.texto', { type: 'button', onclick: () => folhaFixa(null, 'parcelas') }, 'Novo parcelamento')),
+      lista(S.fixas.filter((f) => f.ativa).map((f) => h('button.item', { type: 'button', onclick: () => folhaFixa(f) }, h('div', null, h('strong', null, f.nome), h('span.suave.pequeno', null, resumoFixa(f))), h('span.num', null, f.valor_variavel ? 'Varia' : F.reais(f.valor)))), 'Cadastre aluguel, luz, internet e parcelamentos. O app avisa antes de vencer.')];
   },
   ajustes() {
     const item = (t, sub, fn) => h('button.item', { type: 'button', onclick: fn }, h('div', null, h('strong', null, t), sub && h('span.suave.pequeno', null, sub)), h('span.suave', null, 'Editar'));
@@ -289,15 +297,16 @@ const telas = {
       lista(S.categorias.filter((c) => c.ativa).map((c) => item(c.nome, (c.tipo === 'receita' ? 'Entrada. ' : '') + (c.palavras.slice(0, 6).join(', ') || 'Sem palavras'), () => folhaCategoria(c)))),
       h('h2', null, 'Pessoas'), h('div.lista', null, S.membros.map((m) => h('div.item', null, h('strong', null, m.nome + (m.user_id === S.eu ? ' (você)' : '')), m.user_id !== S.eu && h('button', { type: 'button', onclick: () => gerarCodigo(m) }, 'Nova senha')))),
       h('div.acoes', null, h('button', { type: 'button', onclick: () => gerarCodigo() }, 'Convidar pessoa'), h('button', { type: 'button', onclick: folhaSenha }, 'Trocar minha senha')),
+      h('h2', null, 'Avisos no celular'), h('div.caixa', null, ajustePush()),
       h('h2', null, 'Seus dados'), h('p.suave.pequeno', null, 'O plano gratuito do banco não faz backup. Baixe uma cópia de vez em quando.'),
       h('div.acoes', null, h('button', { type: 'button', onclick: exportarCSV }, 'Baixar planilha'), h('button', { type: 'button', onclick: exportarTudo }, 'Baixar cópia completa')),
-      h('div.acoes', { style: 'margin-top:28px' }, botaoConfirma('Sair', async () => { await db.auth.signOut({ scope: 'local' }); location.reload(); }))];
+      h('div.acoes', { style: 'margin-top:28px' }, botaoConfirma('Sair', async () => { await desligarPush().catch(() => {}); numeroNoIcone(0); await db.auth.signOut({ scope: 'local' }); location.reload(); }))];
   },
 };
 const ABAS = { lancar: 'Lançar', mes: 'Mês', metas: 'Metas', vencer: 'A vencer' };
 function ir(aba) { S.aba = aba; desenhar(); scrollTo(0, 0); }
 function desenhar() {
-  app.replaceChildren(h('main', null, telas[S.aba]()), h('nav.abas', { 'aria-label': 'Telas' }, Object.entries(ABAS).map(([k, t]) => h('button', { type: 'button', 'aria-current': S.aba === k ? 'page' : null, onclick: () => ir(k) }, t))));
+  app.replaceChildren(h('main', null, telas[S.aba]()), h('nav.abas', { 'aria-label': 'Telas' }, Object.entries(ABAS).map(([k, t]) => h('button', { type: 'button', 'aria-current': S.aba === k ? 'page' : null, onclick: () => ir(k) }, t, k === 'vencer' && qtdPendente() > 0 && h('span.numero', { 'aria-label': `${qtdPendente()} pedem atenção` }, String(qtdPendente()))))));
 }
 
 /* ---------- cadastros ---------- */
@@ -343,22 +352,102 @@ function folhaMeta(m) {
     return gravar(salvarEm('metas', m, { nome: nome.value.trim(), valor_alvo: a, guardado_inicial: g, prazo: prazo.value || null, caixa_id: caixa.value }), 'Meta salva.', erro);
   }, m && arquivar('metas', m));
 }
-function folhaFixa(f) {
-  const mes = F.mesDe(F.hoje());
-  const nome = h('input', { value: f?.nome || '', maxlength: 60, required: true, placeholder: 'Aluguel', autocomplete: 'off' }), valor = h('input', { inputmode: 'decimal', value: f ? F.reais(f.valor).replace('R$ ', '') : '', placeholder: '0,00', required: true });
-  const d = h('input', { type: 'number', min: 1, max: 31, value: f?.dia || '', required: true }), caixa = selecao(caixasAtivas(), f?.caixa_id || S.caixa, {});
-  const cat = selecao(S.categorias.filter((c) => c.tipo === 'gasto' && c.ativa).map((c) => [c.id, c.nome]), f?.categoria_id, {}, 'Escolher na hora de pagar');
+const quemRecebe = (id) => (id ? pessoa(id) : 'todos');
+function resumoFixa(f) {
+  const quando = f.parcela_inicial ? `Parcelamento em ${F.totalParcelas(f)}x, dia ${f.dia}` : f.fim === f.inicio ? `Só em ${nomeMes(f.inicio)}, dia ${f.dia}` : `Todo dia ${f.dia}` + (f.fim ? ` até ${nomeMes(f.fim)}` : '');
+  return `${quando} · avisa ${quemRecebe(f.avisar_user)}`;
+}
+function folhaFixa(f, repete) {
+  const mes = F.mesDe(F.hoje()), num = (v, max = 31) => h('input', { type: 'number', inputmode: 'numeric', min: 1, max, value: v ?? '' });
+  const nome = h('input', { value: f?.nome || '', maxlength: 60, required: true, placeholder: repete === 'parcelas' ? 'Sofá' : 'Luz', autocomplete: 'off' }), valor = h('input', { inputmode: 'decimal', value: f?.valor ? F.reais(f.valor).replace('R$ ', '') : '', placeholder: '0,00' });
+  const rep = selecao([['sempre', 'Conta fixa, todo mês'], ['parcelas', 'Parcelamento'], ['ate', 'Todo mês até uma data'], ['uma', 'Só uma vez']], f ? (f.parcela_inicial ? 'parcelas' : !f.fim ? 'sempre' : f.fim === f.inicio ? 'uma' : 'ate') : repete || 'sempre', { onchange: () => pintar() });
+  const tipoValor = selecao([['fixo', 'Fixo, sempre igual'], ['varia', 'Variável, muda todo mês']], f?.valor_variavel ? 'varia' : 'fixo', { onchange: () => pintar() });
+  const d = num(f?.dia), lembrete = num(f?.lembrete_dia ?? 30), atual = num(f?.parcela_inicial ?? 1, 600), total = num(f?.parcela_inicial ? F.totalParcelas(f) : '', 600);
   const inicio = h('input', { type: 'month', value: (f?.inicio || mes).slice(0, 7), required: true }), fim = h('input', { type: 'month', value: f?.fim?.slice(0, 7) || '' });
-  const rep = selecao([['sempre', 'Todo mês'], ['ate', 'Todo mês até uma data'], ['uma', 'Só uma vez']], !f?.fim ? 'sempre' : f.fim === f.inicio ? 'uma' : 'ate', { onchange: () => { bFim.hidden = rep.value !== 'ate'; } });
-  const bFim = campo('Último mês', fim); bFim.hidden = rep.value !== 'ate';
-  formulario(f ? 'Editar conta a vencer' : 'Nova conta a vencer', [campo('Nome', nome), h('div.dupla', null, campo('Valor', valor), campo('Dia do vencimento', d)), campo('Repete', rep), h('div.dupla', null, campo('Primeiro mês', inicio), bFim), campo('Categoria', cat), S.caixas.length > 1 && campo('Caixa', caixa),
-    h('p.pequeno.suave', null, 'Se o valor varia, coloque a média. Dá para ajustar na hora de pagar.')], (erro) => {
-    const v = F.centavos(valor.value), i = inicio.value + '-01', fm = rep.value === 'uma' ? i : rep.value === 'ate' ? fim.value && fim.value + '-01' : null;
-    if (!nome.value.trim()) return 'Dê um nome.'; if (!(v > 0)) return 'Informe o valor.'; if (!/^\d{4}-\d{2}-01$/.test(i)) return 'Informe o primeiro mês.';
-    if (rep.value === 'ate' && !/^\d{4}-\d{2}-01$/.test(fm)) return 'Informe o último mês.'; if (fm && fm < i) return 'O último mês vem antes do primeiro.';
-    return gravar(salvarEm('contas_fixas', f, { nome: nome.value.trim(), valor: v, dia: +d.value, inicio: i, fim: fm, categoria_id: cat.value || null, caixa_id: caixa.value }), 'Conta salva.', erro);
+  const caixa = selecao(caixasAtivas(), f?.caixa_id || S.caixa, {}), avisar = selecao(S.membros.map((m) => [m.user_id, m.nome]), f?.avisar_user, {}, 'Todos');
+  const cat = selecao(S.categorias.filter((c) => c.tipo === 'gasto' && c.ativa).map((c) => [c.id, c.nome]), f?.categoria_id, {}, 'Escolher na hora de pagar');
+  const rotuloInicio = document.createTextNode(''), rotuloValor = document.createTextNode(''), explica = h('p.pequeno.suave');
+  const bTipo = campo('O valor é', tipoValor), bValor = h('label', null, rotuloValor, valor), bLembra = campo('Dia do lembrete para colocar o valor', lembrete), bFim = campo('Último mês', fim);
+  const bParc = h('div.dupla', null, campo('Próxima parcela a pagar', atual), campo('Total de parcelas', total));
+  function pintar() {
+    const parc = rep.value === 'parcelas', varia = !parc && tipoValor.value === 'varia', v = +d.value, l = +lembrete.value;
+    bTipo.hidden = parc; bValor.hidden = varia; bLembra.hidden = !varia; bFim.hidden = rep.value !== 'ate'; bParc.hidden = !parc;
+    rotuloValor.data = parc ? 'Valor de cada parcela' : 'Valor'; rotuloInicio.data = parc ? 'Mês dessa parcela' : rep.value === 'uma' ? 'Mês' : 'Primeiro mês';
+    explica.textContent = (varia && v && l ? `Todo dia ${l}, o app pede o valor da conta que vence no dia ${v} ${l > v ? 'do mês seguinte' : 'do mesmo mês'}. ` : '') + 'O aviso de vencimento chega 2 dias antes.' + (parc ? ' Compra parcelada no cartão não entra aqui: lance como gasto no crédito, e ela já cai na fatura.' : '');
+  }
+  // Dia que já passou neste mês: começa no mês que vem, para a conta não nascer atrasada. Quem escolher o mês na mão manda.
+  let mexeu = !!f; inicio.addEventListener('input', () => { mexeu = true; });
+  d.addEventListener('input', () => { if (!mexeu && +d.value) inicio.value = F.somaMeses(mes, +d.value < F.partes(F.hoje())[2] ? 1 : 0).slice(0, 7); });
+  [d, lembrete].forEach((x) => x.addEventListener('input', pintar)); pintar();
+  formulario(f ? 'Editar conta' : repete === 'parcelas' ? 'Novo parcelamento' : 'Nova conta fixa', [campo('Nome', nome), campo('Tipo', rep), bTipo, bValor, bParc, h('div.dupla', null, campo('Dia do vencimento', d), h('label', null, rotuloInicio, inicio)), bFim, bLembra, campo('Quem recebe os avisos', avisar), campo('Categoria', cat), S.caixas.length > 1 && campo('Caixa', caixa), explica], (erro) => {
+    const parc = rep.value === 'parcelas', varia = !parc && tipoValor.value === 'varia', v = varia ? null : F.centavos(valor.value), i = inicio.value + '-01', ok = (x, max) => Number.isInteger(+x.value) && +x.value >= 1 && +x.value <= max;
+    if (!nome.value.trim()) return 'Dê um nome.'; if (!varia && !(v > 0)) return 'Informe o valor.'; if (!ok(d, 31)) return 'Informe o dia do vencimento, de 1 a 31.'; if (!/^\d{4}-\d{2}-01$/.test(i)) return 'Informe o mês.';
+    if (varia && !ok(lembrete, 31)) return 'Informe o dia do lembrete, de 1 a 31.';
+    if (parc && (!ok(total, 600) || !ok(atual, 600) || +atual.value > +total.value)) return 'Confira as parcelas: a próxima não pode passar do total.';
+    if (rep.value === 'ate' && !fim.value) return 'Informe o último mês.';
+    const fm = rep.value === 'uma' ? i : parc ? F.somaMeses(i, +total.value - +atual.value) : rep.value === 'ate' ? fim.value + '-01' : null;
+    if (fm && fm < i) return 'O último mês vem antes do primeiro.';
+    return gravar(salvarEm('contas_fixas', f, { nome: nome.value.trim(), valor: v, valor_variavel: varia, lembrete_dia: varia ? +lembrete.value : null, avisar_user: avisar.value || null, parcela_inicial: parc ? +atual.value : null, dia: +d.value, inicio: i, fim: fm, categoria_id: cat.value || null, caixa_id: caixa.value }), parc ? 'Parcelamento salvo.' : 'Conta fixa salva.', erro);
   }, f && arquivar('contas_fixas', f));
 }
+function folhaValor(i) {
+  const valor = h('input', { inputmode: 'decimal', value: i.valor ? F.reais(i.valor).replace('R$ ', '') : '', placeholder: '0,00', required: true });
+  formulario(`Valor de ${i.nome}`, [h('p.suave', null, `Conta que vence em ${dia(i.vencimento)}.`), campo('Valor do mês', valor)], (erro) => {
+    const v = F.centavos(valor.value); if (!(v > 0)) return 'Informe o valor.';
+    return gravar(() => q(db.from('valores_mes').upsert({ conta_fixa_id: i.fixa.id, competencia: i.competencia, valor: v })), 'Valor salvo.', erro);
+  });
+}
+
+/* ---------- avisos no celular ---------- */
+const temPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const instalado = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const ehIphone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let pushLigado = false;
+async function inscrever(criar) {
+  if (!temPush || Notification.permission !== 'granted') return false;
+  const reg = await navigator.serviceWorker.ready; let ins = await reg.pushManager.getSubscription();
+  if (!ins && criar) {
+    const { publica } = await q(db.from('config_push').select('publica').single()); if (!publica) throw new Error('avisos ainda não configurados');
+    const chave = Uint8Array.from(atob(publica.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    ins = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chave });
+  }
+  if (!ins) return false;
+  const { endpoint, keys } = ins.toJSON();
+  await q(db.rpc('registrar_aparelho', { p_endpoint: endpoint, p_p256dh: keys.p256dh, p_auth: keys.auth }));
+  return true;
+}
+async function ligarPush(e) {
+  const b = e.currentTarget; b.disabled = true;
+  try {
+    // O iPhone só mostra o pedido de permissão se ele vier direto do toque.
+    if (await Notification.requestPermission() !== 'granted') { avisar('Sem permissão. Libere nos ajustes de notificação do celular.'); desenhar(); return; }
+    pushLigado = await inscrever(true); numeroNoIcone(qtdPendente()); desenhar(); await testarPush();
+  } catch (x) { avisar(explicar(x)); b.disabled = false; }
+}
+async function testarPush() {
+  const { data, error } = await db.functions.invoke('avisos', { body: { acao: 'teste' } });
+  avisar(error || !data?.aparelhos ? 'Este aparelho está ligado, mas o teste não saiu. Tente de novo em Ajustes.' : 'Enviei um aviso de teste.');
+}
+async function desligarPush() {
+  if (!temPush) return;
+  const ins = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription(); if (!ins) return;
+  await q(db.rpc('remover_aparelho', { p_endpoint: ins.endpoint })); await ins.unsubscribe(); pushLigado = false;
+}
+function ajustePush() {
+  if (ehIphone && !instalado) return h('p', { style: 'margin:0' }, 'No iPhone, os avisos só funcionam com o app instalado: no Safari, toque em Compartilhar e em "Adicionar à Tela de Início". Depois abra pelo ícone e volte aqui.');
+  if (!temPush) return h('p', { style: 'margin:0' }, 'Este navegador não recebe avisos.');
+  if (Notification.permission === 'denied') return h('p', { style: 'margin:0' }, 'Os avisos estão bloqueados. Libere nos ajustes de notificação do celular, no app Contas.');
+  if (!pushLigado) return [h('p', null, 'Receba o lembrete das contas variáveis e o aviso 2 dias antes de cada vencimento.'), h('button.principal.cheio', { type: 'button', onclick: ligarPush }, 'Ligar avisos neste aparelho')];
+  return [h('p', null, 'Ligados neste aparelho.'), h('div.acoes', null, h('button', { type: 'button', onclick: testarPush }, 'Enviar teste'), h('button', { type: 'button', onclick: () => desligarPush().then(() => { desenhar(); avisar('Avisos desligados neste aparelho.'); }, (x) => avisar(explicar(x))) }, 'Desligar'))];
+}
+// Na tela inicial, só aparece quando dá para ligar com um toque.
+const convitePush = () => temPush && !pushLigado && Notification.permission === 'default' && (!ehIphone || instalado) && h('div.caixa', { style: 'margin-top:16px' }, ajustePush());
+function avisoPendencias() {
+  const n = qtdPendente(); if (!n) return null;
+  const nomes = [...new Set(S.pendencias.map((p) => p.nome))];
+  return h('button.cheio.chamada', { type: 'button', onclick: () => ir('vencer') }, h('strong', null, n === 1 ? '1 conta pede atenção' : `${n} contas pedem atenção`), h('span.pequeno', null, nomes.slice(0, 3).join(', ') + (nomes.length > 3 ? ` e mais ${nomes.length - 3}` : '')));
+}
+
 async function gerarCodigo(m) {
   try {
     const cod = await q(db.rpc('criar_convite', m ? { para: m.user_id } : {})), bonito = cod.match(/.{4}/g).join('-');
@@ -379,7 +468,7 @@ function exportarCSV() {
   const linhas = S.lancs.map((l) => { const c = de(S.contas, l.conta_id); return [l.data.split('-').reverse().join('/'), TIPOS[l.tipo], (l.valor / 100).toFixed(2).replace('.', ','), l.descricao, de(S.categorias, l.categoria_id)?.nome, c?.nome, de(S.contas, l.conta_destino_id)?.nome, FORMAS[l.forma], l.parcelas ? `${l.parcela} de ${l.parcelas}` : '', de(S.metas, l.meta_id)?.nome, NATUREZAS[l.natureza], de(S.caixas, c?.caixa_id)?.nome, pessoa(l.criado_por)]; });
   baixar(`contas-${F.hoje()}.csv`, '\ufeff' + [['Data', 'Tipo', 'Valor', 'Descrição', 'Categoria', 'Conta', 'Destino', 'Forma', 'Parcela', 'Meta', 'Entre caixas', 'Caixa', 'Quem lançou'], ...linhas].map((l) => l.map(cel).join(';')).join('\r\n'), 'text/csv');
 }
-function exportarTudo() { const { membros, caixas, contas, categorias, metas, fixas, lancs } = S; baixar(`contas-copia-${F.hoje()}.json`, JSON.stringify({ versao: 1, membros, caixas, contas, categorias, metas, contas_fixas: fixas, lancamentos: lancs }, null, 1), 'application/json'); }
+function exportarTudo() { const { membros, caixas, contas, categorias, metas, fixas, valores, lancs } = S; baixar(`contas-copia-${F.hoje()}.json`, JSON.stringify({ versao: 1, membros, caixas, contas, categorias, metas, contas_fixas: fixas, valores_mes: valores, lancamentos: lancs }, null, 1), 'application/json'); }
 
 /* ---------- entrada ---------- */
 function telaEntrar(modo = 'entrar') {
@@ -415,10 +504,15 @@ async function iniciar() {
   if (!S.membros.some((m) => m.user_id === S.eu)) {
     await db.auth.signOut({ scope: 'local' }); telaEntrar(); return avisar('Este login não tem acesso às contas.');
   }
+  if (location.hash === '#vencer') { S.aba = 'vencer'; history.replaceState(null, '', './'); }
   desenhar();
+  try { pushLigado = await inscrever(false); if (pushLigado && !folha.open && document.activeElement?.tagName !== 'INPUT') desenhar(); } catch { /* tenta de novo na próxima abertura */ }
 }
 db.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT' && S.eu) { S.eu = null; if (folha.open) folha.close(); telaEntrar(); } });
 // Ao voltar para o app, busca o que o outro lançou.
 document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && S.eu && !folha.open) { try { await carregar(); if (!folha.open && document.activeElement?.tagName !== 'INPUT') desenhar(); } catch { /* sem sinal: mantém o que está na tela */ } } });
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('sw.js');
+  navigator.serviceWorker.addEventListener('message', async (e) => { if (e.data?.ir === 'vencer' && S.eu && !folha.open) { try { await carregar(); } catch { /* mostra o que tem */ } ir('vencer'); } });
+}
 iniciar();
