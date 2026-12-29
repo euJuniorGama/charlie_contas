@@ -1,0 +1,38 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import * as f from '../public/financas.js';
+const eq = assert.deepEqual;
+test('valores', () => { eq(f.centavos('1.234,56'), 123456); eq(f.centavos('19.99'), 1999); eq(f.centavos('1.500'), 150000); eq(f.centavos('-50'), -5000); eq(f.centavos('abc'), NaN); eq(f.reais(123456), 'R$ 1.234,56'); });
+test('meses', () => { eq(f.somaMeses('2026-12-31', 2), '2027-02-28'); eq(f.somaMeses('2026-01-15', -1), '2025-12-15'); });
+test('fatura', () => {
+  const a = { dia_fechamento: 3, dia_vencimento: 10 }, b = { dia_fechamento: 28, dia_vencimento: 5 };
+  eq(f.faturaDe('2026-12-02', a), '2026-12-01'); eq(f.faturaDe('2026-12-03', a), '2027-01-01');
+  eq(f.faturaDe('2026-12-27', b), '2027-01-01'); eq(f.faturaDe('2026-12-28', b), '2027-02-01');
+  eq(f.fechamentoFatura('2027-01-01', b), '2026-12-28'); eq(f.fechamentoFatura('2027-01-01', a), '2027-01-03');
+});
+test('parcelas somam o total', () => {
+  const p = f.parcelar({ valor: 10000, data: '2026-12-31', parcelas: 3 }, { dia_fechamento: 3, dia_vencimento: 10 }, 'g');
+  eq(p.map((x) => x.valor), [3334, 3333, 3333]); eq(p.map((x) => x.data), ['2026-12-31', '2027-01-31', '2027-02-28']);
+  eq(p.map((x) => x.fatura), ['2027-01-01', '2027-02-01', '2027-03-01']);
+});
+const contas = [{ id: 'a', caixa_id: 'casa', tipo: 'conta', saldo_inicial: 100000 }, { id: 'b', caixa_id: 'casa', tipo: 'conta', saldo_inicial: 0 }, { id: 'x', caixa_id: 'casa', tipo: 'cartao', nome: 'X', dia_fechamento: 3, dia_vencimento: 10, saldo_inicial: 0 }, { id: 'e', caixa_id: 'emp', tipo: 'conta', saldo_inicial: 0 }];
+const D = '2026-12-10', lancs = [
+  { tipo: 'receita', valor: 500000, data: D, conta_id: 'a', categoria_id: 's', criado_por: 'j' },
+  { tipo: 'gasto', valor: 20000, data: D, conta_id: 'x', categoria_id: 'm', fatura: '2027-01-01', criado_por: 'j' },
+  { tipo: 'gasto', valor: 5000, data: D, conta_id: 'a', categoria_id: 'm', criado_por: 'c' },
+  { tipo: 'transferencia', valor: 7000, data: D, conta_id: 'a', conta_destino_id: 'b' },
+  { tipo: 'transferencia', valor: 30000, data: D, conta_id: 'e', conta_destino_id: 'a', natureza: 'pro_labore' },
+  { tipo: 'pagamento_fatura', valor: 15000, data: D, conta_id: 'a', conta_destino_id: 'x', fatura: '2027-01-01' },
+  { tipo: 'meta', valor: 40000, data: D, conta_id: 'a', meta_id: 'g' }, { tipo: 'resgate', valor: 10000, data: D, conta_id: 'a', meta_id: 'g' },
+];
+test('transferência interna e pagamento de fatura não são gasto', () => {
+  const r = f.resumoMes('2026-12-01', 'casa', contas, lancs);
+  eq([r.entradas, r.gastos, r.recebidoOutros, r.guardado, r.sobra], [500000, 25000, 30000, 30000, 475000]); eq(r.porPessoa, { j: 20000, c: 5000 });
+  const e = f.resumoMes('2026-12-01', 'emp', contas, lancs); eq([e.enviadoOutros, e.gastos, e.sobra], [30000, 0, -30000]);
+});
+test('saldos', () => eq(f.saldos(contas, lancs, D), { a: 100000 + 500000 - 5000 - 7000 + 30000 - 15000 - 30000, b: 7000, e: -30000 }));
+test('meta', () => { const p = f.progressoMeta({ id: 'g', valor_alvo: 130000, guardado_inicial: 0, prazo: '2027-10-01' }, lancs, '2026-12-28'); eq([p.guardado, p.falta, p.meses, p.porMes], [30000, 100000, 10, 10000]); });
+test('a vencer', () => {
+  const fixas = [{ id: 'f', nome: 'Aluguel', valor: 1, dia: 31, inicio: '2026-11-01', fim: null, ativa: true, caixa_id: 'casa' }];
+  const v = f.aVencer('2027-01-01', contas, fixas, [...lancs, { tipo: 'gasto', valor: 1, conta_id: 'a', data: D, conta_fixa_id: 'f', competencia: '2026-12-01' }]);
+  eq(v.map((i) => [i.nome, i.vencimento, i.valor]), [['Aluguel', '2026-11-30', 1], ['Fatura X', '2027-01-10', 5000], ['Aluguel', '2027-01-31', 1]]);
+});
