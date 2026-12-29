@@ -90,7 +90,7 @@ await aba(p, 'Lançar'); await bt(p, 'Ajustes').click(); const [dl] = await Prom
 await bt(p, 'Convidar pessoa').click(); const cod = await folha(p).locator('.codigo').innerText(); await foto(p, '09-convite');
 const c = await abrirApp('dark'); await bt(c, 'Tenho um código').click(); await cad(c, cod, 'Cíntia', 'c@x.com', 'senha5678'); await c.getByText('Mercado').first().waitFor(); await foto(c, '10-escuro');
 await c.getByLabel('O que você gastou?').fill('farmácia 45 pix nubank'); await bt(c, 'Lançar').first().click(); await salvar(c); assert.equal(sql("select m.nome from lancamentos l join membros m on m.user_id=l.criado_por where descricao='Farmácia'"), 'Cíntia');
-await bt(p, 'Fechar').click(); await p.reload(); await p.getByText('Farmácia').first().waitFor();
+await bt(p, 'Fechar').click(); await p.reload(); await p.getByText('Farmácia').first().waitFor(); await p.getByLabel('O que você gastou?').fill('padaria 32,50 pix itaú'); await foto(p, '11-entrada'); await bt(p, 'Lançar').first().click(); await foto(p, '12-entrada-confere'); await bt(p, 'Fechar').click();
 // estranho logado e anônimo não veem nem gravam nada
 const api = (cam, tok, op = {}) => fetch('http://127.0.0.1:3055/' + cam, { ...op, headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) } });
 const est = jwt(sql("select id from auth.users where email='estranho@x.com'")), eu = jwt(sql("select user_id from membros where nome='Júnior'"));
