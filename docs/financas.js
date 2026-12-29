@@ -137,3 +137,45 @@ export function aVencer(ateMes, contas, fixas, lancs, valores = [], sozinhas = [
   }
   return itens.sort((a, b) => a.vencimento.localeCompare(b.vencimento));
 }
+
+// O que ainda vai virar gasto até o fim do mês: contas fixas não lançadas, inclusive as sem dia de vencimento. Faturas ficam fora, porque as compras já contaram como gasto.
+export function faltaLancar(mes, caixaId, contas, fixas, lancs, valores, sozinhas) {
+  const pagas = new Set(lancs.filter((l) => l.conta_fixa_id).map((l) => l.conta_fixa_id + l.competencia)), noMes = (c) => c.inicio <= mes && (!c.fim || c.fim >= mes);
+  const itens = [...aVencer(mes, contas, fixas, lancs, valores, sozinhas).filter((i) => i.tipo === 'fixa' && i.caixa_id === caixaId).map((i) => i.valor),
+    ...fixas.filter((c) => c.ativa && !c.dia && c.caixa_id === caixaId && noMes(c) && !pagas.has(c.id + mes)).map((c) => c.valor)];
+  return { valor: itens.reduce((s, v) => s + (v || 0), 0), semValor: itens.filter((v) => v == null).length };
+}
+// Quanto já está comprometido em cada um dos próximos meses, pelo mês em que o dinheiro sai: o que vai no cartão conta no mês da fatura.
+export function comprometido(inicio, n, caixaId, contas, fixas, lancs, valores = [], sozinhas = []) {
+  const meses = Array.from({ length: n }, (_, i) => ({ mes: somaMeses(inicio, i), fixas: 0, parcelas: 0, semValor: 0, itens: [] }));
+  const por = new Map(meses.map((m) => [m.mes, m])), ultimo = meses[n - 1].mes;
+  const somar = (mes, tipo, nome, valor) => { const m = por.get(mes); if (!m) return; if (valor == null) m.semValor++; else m[tipo] += valor; m.itens.push({ nome, valor, tipo }); };
+  for (const f of faturasAbertas(contas, lancs)) if (f.conta.caixa_id === caixaId) somar(f.fatura, 'parcelas', 'Fatura ' + f.conta.nome, f.valor);
+  const feitas = new Set([...lancs.filter((l) => l.conta_fixa_id), ...sozinhas].map((l) => l.conta_fixa_id + l.competencia)), pagas = new Set(lancs.filter((l) => l.conta_fixa_id).map((l) => l.conta_fixa_id + l.competencia));
+  const informado = new Map(valores.map((v) => [v.conta_fixa_id + v.competencia, v.valor]));
+  for (const c of fixas) {
+    if (!c.ativa || c.caixa_id !== caixaId) continue;
+    const cartao = c.pagamento === 'cartao' && contas.find((x) => x.id === c.conta_id && x.ativa);
+    for (let m = c.inicio; m <= ultimo && (!c.fim || m <= c.fim); m = somaMeses(m, 1)) {
+      if (pagas.has(c.id + m)) continue;
+      const vence = c.dia ? diaNoMes(m, c.dia) : m, noCartao = cartao && vence >= c.automatico_desde && !feitas.has(c.id + m);
+      somar(noCartao ? faturaDe(vence, cartao) : m, c.parcela_inicial ? 'parcelas' : 'fixas', nomeNoMes(c, m), informado.get(c.id + m) ?? c.valor ?? null);
+    }
+  }
+  return meses;
+}
+// Gastos por categoria até hoje contra o mesmo período do mês anterior. No último dia do mês, compara os meses inteiros.
+export function compararCategorias(hoje, caixaId, contas, lancs) {
+  const mes = mesDe(hoje), antes = somaMeses(mes, -1), [a, m, d] = partes(hoje);
+  const corte = d === ultimoDia(a, m) ? diaNoMes(antes, 31) : diaNoMes(antes, d), doCaixa = new Set(contas.filter((c) => c.caixa_id === caixaId).map((c) => c.id));
+  const cats = new Map(), r = { corte, total: 0, antes: 0, itens: [] };
+  for (const l of lancs) {
+    if (l.tipo !== 'gasto' || !doCaixa.has(l.conta_id)) continue;
+    const k = l.data >= mes && l.data <= hoje ? 'valor' : l.data >= antes && l.data <= corte ? 'antes' : null;
+    if (!k) continue;
+    if (!cats.has(l.categoria_id)) cats.set(l.categoria_id, { id: l.categoria_id, valor: 0, antes: 0 });
+    cats.get(l.categoria_id)[k] += l.valor; r[k === 'valor' ? 'total' : 'antes'] += l.valor;
+  }
+  r.itens = [...cats.values()].sort((x, y) => y.valor - x.valor || y.antes - x.antes);
+  return r;
+}

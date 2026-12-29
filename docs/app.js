@@ -32,6 +32,7 @@ function h(tag, attrs, ...filhos) {
 }
 // Ícones em traço, desenhados para o app.
 const TRACOS = {
+  painel: 'M4 20V11M10 20V4M16 20v-6M21 20H3',
   inicio: 'M4 11 12 4l8 7v9h-5v-6H9v6H4z', mes: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', mais: 'M12 5v14M5 12h14', metas: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 12h.01',
   sino: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4', menu: 'M4 7h16M4 12h16M9 17h11', olho: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', olhoFechado: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM4 20 20 4',
   casa: 'M4 11 12 4l8 7v9H4zM10 20v-6h4v6', conta: 'M3 9 12 4l9 5zM5 9v8M10 9v8M14 9v8M19 9v8M3 20h18', cartao: 'M3 6h18v12H3zM3 10h18M7 15h4', dinheiro: 'M3 7h18v10H3zM12 14.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z',
@@ -304,6 +305,72 @@ const telas = {
       convitePush(),
       h('div.topo', { style: 'margin:20px 0 0' }, h('h2', null, 'Últimos lançamentos'), h('button.texto', { type: 'button', onclick: () => ir('mes') }, 'Ver todos')), lista(recentes.map(linhaLanc), 'Nada lançado ainda.')];
   },
+  painel() {
+    const hoje = F.hoje(), mes = F.mesDe(hoje), nm = (m) => MESES[F.partes(m)[1] - 1], cx = de(S.caixas, S.caixa), cid = cx.id;
+    const contas = S.contas.filter((c) => c.caixa_id === cid && c.ativa), fixas = S.fixas.filter((f) => f.ativa && f.caixa_id === cid), soma = (l, f) => l.reduce((s, x) => s + f(x), 0);
+    const bloco = (titulo, acao, ...c) => h('section.bloco', { 'aria-label': titulo }, h('div.topo', null, h('h2', null, titulo), acao && h('button.texto', { type: 'button', onclick: acao[1] }, acao[0])), c);
+    const falta = (txt, botao, fn) => h('div.falta', null, h('p.suave', null, txt), botao && h('button', { type: 'button', onclick: fn }, botao));
+    const linha = (t, sub, v, fn, alerta) => h(fn ? 'button.item' : 'div.item', fn ? { type: 'button', onclick: fn } : null, h('div', null, h('strong', null, t), sub && h('span.pequeno' + (alerta ? '.alerta' : '.suave'), null, sub)), h('strong.num' + (v < 0 ? '.alerta' : ''), null, v === undefined ? '' : v === null ? 'A informar' : din(v)));
+
+    // 1. Sobra do mês
+    const r = F.resumoMes(mes, cid, S.contas, S.lancs), entrou = r.entradas + r.recebidoOutros, resta = F.faltaLancar(mes, cid, S.contas, S.fixas, S.lancs, S.valores, S.sozinhas);
+    const mexeu = entrou || r.gastos || r.enviadoOutros || r.guardado, parte = (t, v) => h('div', null, h('span.pequeno.suave', null, t), h('strong.num', null, din(v)));
+    const sobra = h('section.bloco.sobra', { 'aria-label': 'Sobra do mês' }, h('span.suave', null, `Sobra em ${nm(mes)}`),
+      mexeu ? [h('div.linha', { style: 'align-items:center;justify-content:flex-start;gap:4px' }, h('span.grande.num' + (r.sobra < 0 ? '.alerta' : ''), null, din(r.sobra)), h('button.olho', { type: 'button', 'aria-label': S.oculto ? 'Mostrar valores' : 'Ocultar valores', onclick: ocultar }, icone(S.oculto ? 'olhoFechado' : 'olho'))),
+        !entrou && h('p.pequeno.alerta', null, 'Nenhuma entrada lançada neste mês, então a conta só mostra o que saiu.'),
+        h('div.partes', null, parte('Entrou', entrou), parte('Gastos', r.gastos), r.enviadoOutros > 0 && parte('Outros caixas', r.enviadoOutros), r.guardado !== 0 && parte('Metas', r.guardado)),
+        (resta.valor > 0 || resta.semValor > 0) && h('p', { style: 'margin:14px 0 0' }, `Contas fixas ainda por lançar: ${din(resta.valor)}. Depois delas, sobra `, h('strong.num', null, din(r.sobra - resta.valor)), resta.semValor ? `, sem contar ${resta.semValor} ainda sem valor.` : '.')]
+        : falta(`Ainda não há lançamentos em ${nm(mes)}. Lance as entradas e os gastos para ver quanto sobra.`, contas.length ? 'Lançar' : null, folhaLancar));
+
+    // 2. Quanto tem em cada conta
+    const sal = F.saldos(S.contas, S.lancs, hoje), comSaldo = contas.filter((c) => c.tipo !== 'cartao'), cartoes = contas.filter((c) => c.tipo === 'cartao'), abertas = F.faturasAbertas(S.contas, S.lancs);
+    const saldos = bloco('Quanto tem em cada conta', contas.length > 0 && ['Adicionar', () => folhaConta()],
+      comSaldo.length ? [h('div.total', null, h('span.grande.num' + (soma(comSaldo, (c) => sal[c.id]) < 0 ? '.alerta' : ''), null, din(soma(comSaldo, (c) => sal[c.id]))), h('span.suave.pequeno', null, 'no total, hoje')), comSaldo.map((c) => linha(c.nome, c.tipo === 'dinheiro' ? 'Dinheiro vivo' : null, sal[c.id], () => extrato(c)))]
+        : falta('Cadastre as contas de cada banco com o saldo de hoje para ver o total.', 'Cadastrar conta', () => folhaConta()),
+      cartoes.length > 0 && [h('h3', null, 'Cartões'), cartoes.map((c) => { const l = abertas.filter((f) => f.cartao === c.id); return linha(c.nome, l.length ? `Próxima fatura vence ${dia(l[0].vencimento)}` : 'Nenhuma fatura em aberto', l[0]?.valor, () => extrato(c)); })]);
+
+    // 3. O que vence
+    const ate = F.somaDias(hoje, 15), venc = F.aVencer(F.mesDe(ate), S.contas, S.fixas, S.lancs, S.valores, S.sozinhas).filter((i) => i.caixa_id === cid && i.sozinha !== 'cartao' && i.vencimento <= ate);
+    const semDia = fixas.filter((f) => !f.dia), semValor = venc.filter((i) => i.valor == null).length;
+    const vence = bloco('Vence nos próximos 15 dias', ['Ver todas', () => ir('vencer')],
+      venc.length > 0 && [h('div.total', null, h('span.grande.num', null, din(soma(venc, (i) => i.valor || 0))), h('span.suave.pequeno', null, semValor ? `mais ${semValor} sem valor informado` : `até ${dia(ate)}`)),
+        venc.slice(0, 6).map((i) => linha(i.nome, (i.vencimento < hoje ? 'Venceu ' : i.sozinha ? 'Débito automático em ' : 'Vence ') + dia(i.vencimento), i.valor, () => ir('vencer'), i.vencimento < hoje)), venc.length > 6 && h('p.suave.pequeno', { style: 'margin:10px 0 0' }, `E mais ${venc.length - 6}.`)],
+      !venc.length && (fixas.length > semDia.length || abertas.some((f) => f.conta.caixa_id === cid)) && h('p.suave', null, `Nada com data marcada até ${dia(ate)}.`),
+      semDia.length > 0 && falta(`${semDia.length === 1 ? '1 conta fixa está' : `${semDia.length} contas fixas estão`} sem dia de vencimento e não ${semDia.length === 1 ? 'aparece' : 'aparecem'} aqui.`, 'Completar', () => ir('vencer')),
+      !fixas.length && falta('Cadastre as contas fixas para ver o que vem pela frente.', 'Cadastrar conta fixa', () => folhaFixa()));
+
+    // 4. Para onde foi
+    const g = F.compararCategorias(hoje, cid, S.contas, S.lancs), ant = nm(F.somaMeses(mes, -1)), maior = Math.max(1, ...g.itens.map((i) => Math.max(i.valor, i.antes)));
+    const verCat = (id) => abrir(de(S.categorias, id).nome, lista(S.lancs.filter((l) => l.tipo === 'gasto' && l.categoria_id === id && l.data >= mes && l.data <= hoje && de(S.contas, l.conta_id).caixa_id === cid).map(linhaLanc), `Nenhum gasto em ${nm(mes)}.`));
+    const dif = (v, a) => (a === 0 ? `nada em ${ant}` : v === a ? `igual a ${ant}` : `${din(Math.abs(v - a))} a ${v > a ? 'mais' : 'menos'} que em ${ant}`);
+    const cats = bloco('Para onde foi o dinheiro', ['Ver o mês', () => { S.mes = mes; ir('mes'); }],
+      g.itens.length ? [h('p.suave.pequeno', null, g.antes ? `Até ${dia(hoje)}, comparado com ${ant} até ${dia(g.corte)}.` : `Até ${dia(hoje)}. Ainda não há gastos em ${ant} para comparar.`),
+        g.antes > 0 && h('div.legenda', { 'aria-hidden': 'true' }, h('span.k1', null, nm(mes)), h('span.k0', null, ant)),
+        g.itens.slice(0, 7).map((i) => h('button.item.cat', { type: 'button', onclick: () => verCat(i.id) }, h('div.linha', null, h('span', null, de(S.categorias, i.id).nome), h('strong.num', null, din(i.valor))),
+          h('div.trilho', null, h('i', { style: `width:${i.valor / maior * 100}%` }), i.antes > 0 && h('b', { style: `left:${i.antes / maior * 100}%` })), g.antes > 0 && h('span.suave.pequeno', null, dif(i.valor, i.antes)))),
+        g.itens.length > 7 && linha(`Outras ${g.itens.length - 7}`, null, soma(g.itens.slice(7), (i) => i.valor), () => { S.mes = mes; ir('mes'); })]
+        : falta('Os gastos aparecem aqui por categoria, comparados com o mês anterior, assim que forem lançados.', contas.length ? 'Lançar gasto' : null, () => emBranco()));
+
+    // 5. Meses à frente
+    const fr = F.comprometido(F.somaMeses(mes, 1), 6, cid, S.contas, S.fixas, S.lancs, S.valores, S.sozinhas), topoFr = Math.max(1, ...fr.map((m) => m.fixas + m.parcelas));
+    const verMes = (m) => abrir(`Comprometido em ${nomeMes(m.mes)}`, h('div.lista', null, [...m.itens].sort((a, b) => (b.valor || 0) - (a.valor || 0)).map((i) => linha(i.nome, i.tipo === 'fixas' ? 'Conta fixa' : 'Parcela ou fatura', i.valor))));
+    const frente = bloco('Já comprometido nos próximos meses', null,
+      fr.some((m) => m.itens.length) ? [h('div.legenda', { 'aria-hidden': 'true' }, h('span.k1', null, 'Contas fixas'), h('span.k2', null, 'Parcelas e faturas')),
+        fr.map((m) => { const t = m.fixas + m.parcelas; return h('button.item.cat', { type: 'button', 'aria-label': `${nomeMes(m.mes)}: ${din(t)}, sendo ${din(m.fixas)} de contas fixas e ${din(m.parcelas)} de parcelas e faturas`, onclick: () => verMes(m) },
+          h('div.linha', null, h('span', null, nomeMes(m.mes)), h('strong.num', null, din(t))), h('div.trilho', null, m.fixas > 0 && h('i', { style: `width:${m.fixas / topoFr * 100}%` }), m.parcelas > 0 && h('i.p', { style: `width:${m.parcelas / topoFr * 100}%` }))); }),
+        h('p.suave.pequeno', { style: 'margin:10px 0 0' }, 'Toque em um mês para ver o que entra na soma.' + (fr.some((m) => m.semValor) ? ' Contas de valor variável só entram depois que o valor do mês é informado.' : ''))]
+        : falta('Contas fixas, parcelamentos e compras parceladas no cartão aparecem aqui, mês a mês.', 'Cadastrar conta fixa', () => folhaFixa()));
+
+    // 6. Metas
+    const mt = S.metas.filter((m) => m.ativa && m.caixa_id === cid).map((m) => ({ m, p: F.progressoMeta(m, S.lancs, hoje) })), porMes = soma(mt, (i) => i.p.porMes || 0);
+    const metas = bloco('Metas', mt.length > 0 && ['Ver metas', () => ir('metas')],
+      mt.length ? [mt.map(({ m, p }) => h('button.item.cat', { type: 'button', onclick: () => ir('metas') }, h('div.linha', null, h('span', null, m.nome), h('strong.num', null, `${Math.floor(p.guardado / m.valor_alvo * 100)}%`)), h('div.trilho', null, h('i', { style: `width:${Math.max(0, Math.min(100, p.guardado / m.valor_alvo * 100))}%` })),
+        h('span.pequeno' + (p.atrasada ? '.alerta' : '.suave'), null, p.falta === 0 ? 'Meta cumprida.' : `${din(p.guardado)} de ${din(m.valor_alvo)}` + (p.atrasada ? ', prazo vencido' : p.porMes ? `, ${din(p.porMes)} por mês até ${nomeMes(F.mesDe(m.prazo))}` : ', sem prazo')))),
+        porMes > 0 && h('p', { style: 'margin:12px 0 0' }, 'Para cumprir os prazos, separar ', h('strong.num', null, din(porMes)), ' por mês.')]
+        : falta('Crie uma meta com valor e prazo para acompanhar o quanto já foi guardado e quanto separar por mês.', 'Criar meta', () => folhaMeta()));
+
+    return [topo('Painel'), escolhaCaixa(), h('div.painel', null, sobra, h('div.colunas', null, saldos, vence, cats, frente, metas))];
+  },
   mes() {
     const r = F.resumoMes(S.mes, S.caixa, S.contas, S.lancs), casa = de(S.caixas, S.caixa).tipo === 'casa';
     const doCaixa = new Set(S.contas.filter((c) => c.caixa_id === S.caixa).map((c) => c.id));
@@ -312,6 +379,7 @@ const telas = {
     const linha = (t, v, c = '') => h('div.linha' + c, null, h('span', null, t), h('span.num', null, din(v)));
     const sal = F.saldos(S.contas, S.lancs, F.hoje()), andar = (n) => () => { S.mes = F.somaMeses(S.mes, n); desenhar(); };
     return [h('div.topo', null, h('button', { type: 'button', 'aria-label': 'Mês anterior', onclick: andar(-1) }, '‹'), h('h1', null, nomeMes(S.mes)), h('button', { type: 'button', 'aria-label': 'Próximo mês', onclick: andar(1) }, '›')),
+      h('button.texto', { type: 'button', onclick: () => ir('painel') }, 'Voltar ao painel'),
       escolhaCaixa(),
       h('div.lista.conta-mes', { style: 'margin-top:8px' }, linha('Entradas', r.entradas), r.recebidoOutros > 0 && linha(casa ? 'Veio das empresas' : 'Veio de outros caixas', r.recebidoOutros), linha('Gastos', -r.gastos),
         r.enviadoOutros > 0 && linha(casa ? 'Foi para as empresas' : 'Foi para outros caixas', -r.enviadoOutros), r.guardado !== 0 && linha('Metas', -r.guardado), linha('Sobra', r.sobra, '.total')),
@@ -375,12 +443,12 @@ const telas = {
       h('div.acoes', { style: 'margin-top:28px' }, botaoConfirma('Sair', async () => { await desligarPush().catch(() => {}); numeroNoIcone(0); await db.auth.signOut({ scope: 'local' }); location.reload(); }))];
   },
 };
-const ABAS = { inicio: ['Início', 'inicio'], mes: ['Mês', 'mes'], lancar: ['Lançar', 'mais'], metas: ['Metas', 'metas'], vencer: ['A vencer', 'fixa'] };
+const ABAS = { inicio: ['Início', 'inicio'], painel: ['Painel', 'painel'], lancar: ['Lançar', 'mais'], metas: ['Metas', 'metas'], vencer: ['A vencer', 'fixa'] };
 function ir(aba) { S.aba = aba; desenhar(); scrollTo(0, 0); }
 function desenhar() {
   app.replaceChildren(h('main', null, telas[S.aba]()), h('nav.abas', { 'aria-label': 'Telas' }, Object.entries(ABAS).map(([k, [t, ic]]) => (k === 'lancar'
     ? h('button.central', { type: 'button', onclick: folhaLancar }, h('span', null, icone(ic)), t)
-    : h('button', { type: 'button', 'aria-current': S.aba === k ? 'page' : null, onclick: () => ir(k) }, icone(ic), t, k === 'vencer' && qtdPendente() > 0 && h('span.numero', { 'aria-label': `${qtdPendente()} pedem atenção` }, String(qtdPendente())))))));
+    : h('button', { type: 'button', 'aria-current': S.aba === k || (k === 'painel' && S.aba === 'mes') ? 'page' : null, onclick: () => ir(k) }, icone(ic), t, k === 'vencer' && qtdPendente() > 0 && h('span.numero', { 'aria-label': `${qtdPendente()} pedem atenção` }, String(qtdPendente())))))));
 }
 
 /* ---------- cadastros ---------- */

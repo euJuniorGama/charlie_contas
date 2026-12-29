@@ -57,10 +57,11 @@ const salvar = async (p) => { await folha(p).locator('button[type=submit]').clic
 const aba = (p, n) => p.locator('nav.abas').getByRole('button', { name: new RegExp('^' + n) }).click();
 
 const p = await abrirApp();
+const vazioOk = async () => { await aba(p, 'Painel'); for (const t of ['Cadastrar conta', 'Cadastrar conta fixa', 'Criar meta']) await bt(p, t).first().waitFor(); assert.ok(!/R\$/.test(await p.locator('main').innerText()), 'zero mostrado como resultado'); assert.ok(!/^0$/m.test(await p.locator('main').innerText()), 'zero solto'); await p.screenshot({ path: `${fotos}/30-painel-vazio.png`, fullPage: true }); await aba(p, 'Início'); };
 await bt(p, 'Tenho um código').click(); await foto(p, '01-cadastro');
 const cad = async (pg, cod, nome, email, senha) => { await pg.getByLabel('Código').fill(cod); await pg.getByLabel('Seu nome').fill(nome); await pg.getByLabel('E-mail').fill(email); await pg.getByLabel(/^Senha/).fill(senha); await bt(pg, 'Criar meu acesso').click(); };
 await cad(p, 'errado', 'Jota', 'j@x.com', 'senha1234'); await p.getByText('Código inválido').waitFor();
-await cad(p, 'abcd-1234-efgh', 'Ana', 'j@x.com', 'senha1234'); await p.getByText('Nada lançado ainda.').waitFor();
+await cad(p, 'abcd-1234-efgh', 'Ana', 'j@x.com', 'senha1234'); await p.getByText('Nada lançado ainda.').waitFor(); await vazioOk();
 
 const conta = async (o) => { await folha(p).getByLabel('Apelido').fill(o.nome); if (o.tipo) await folha(p).getByLabel('Tipo').selectOption(o.tipo); if (o.caixa) await folha(p).getByLabel('De quem é o dinheiro').selectOption({ label: o.caixa }); if (o.saldo) await folha(p).getByLabel('Saldo hoje').fill(o.saldo); if (o.f) { await folha(p).getByLabel('Dia do fechamento').fill(o.f); await folha(p).getByLabel('Dia do vencimento').fill(o.v); } await salvar(p); };
 await bt(p, 'Cadastrar primeira conta').click(); await conta({ nome: 'Itaú Ana', saldo: '2.000,00' });
@@ -86,7 +87,7 @@ const pagarItem = (n) => p.locator('.item', { hasText: n }).getByRole('button', 
 await pagarItem('Aluguel'); await folha(p).getByLabel('Conta ou cartão').selectOption({ label: 'Itaú Ana' }); await salvar(p);
 await pagarItem('Fatura Nubank'); assert.equal(await folha(p).getByLabel('Valor').inputValue(), '300,00'); await folha(p).getByLabel('Sai de').selectOption({ label: 'Itaú Ana' }); await salvar(p);
 assert.equal(await p.locator('.item', { hasText: 'Fatura Nubank' }).count(), sql("select count(*) from lancamentos where parcela=2 and fatura <= (date_trunc('month', current_date) + interval '1 month')") === '1' ? 1 : 0);
-await aba(p, 'Mês'); await foto(p, '07-mes');
+await aba(p, 'Painel'); await bt(p, 'Ver o mês').click(); await foto(p, '07-mes');
 const mesTxt = await p.locator('.conta-mes').first().innerText();
 // Entradas 5000 + 3000 da empresa; gastos 180,50 + 300 + 1500; meta 1000. Transferência e fatura fora.
 for (const v of ['5.000,00', '3.000,00', '1.980,50', '1.000,00', '5.019,50']) assert.ok(mesTxt.includes(v), v + ' em ' + mesTxt);
@@ -126,7 +127,7 @@ await bt(c, 'Ajustes').click(); await bt(c, 'Ligar avisos neste aparelho').click
 await aba(p, 'Início'); await foto(p, '18-inicio'); const cartao = p.getByRole('region', { name: 'Itaú Ana' }); await cartao.scrollIntoViewIfNeeded(); await cartao.getByRole('button', { name: 'Ver extrato' }).click(); await folha(p).getByText('Extrato Itaú Ana').waitFor(); assert.ok(await folha(p).locator('.item').count() > 3); await foto(p, '19-extrato'); await bt(p, 'Fechar').click();
 await cartao.getByRole('button', { name: 'Novo gasto' }).click(); assert.equal(await folha(p).getByLabel('Conta ou cartão').locator('option:checked').innerText(), 'Itaú Ana'); await bt(p, 'Fechar').click();
 await cartao.getByRole('button', { name: 'Ocultar valores' }).click(); assert.ok(!/R\$ \d/.test(await p.locator('main').innerText())); await p.waitForTimeout(100); assert.ok(await p.locator('.carrossel').evaluate((e) => e.scrollLeft > 100)); await foto(p, '20-oculto');
-await aba(p, 'Mês'); assert.ok(!/R\$ \d/.test(await p.locator('main').innerText())); await p.reload(); await p.getByRole('button', { name: 'Mostrar valores' }).first().click(); assert.ok(/R\$ \d/.test(await p.locator('main').innerText()));
+await aba(p, 'Painel'); assert.ok(!/R\$ \d/.test(await p.locator('main').innerText())); await p.reload(); await aba(p, 'Painel'); assert.ok(!/R\$ \d/.test(await p.locator('main').innerText())); await p.reload(); await p.getByRole('button', { name: 'Mostrar valores' }).first().click(); assert.ok(/R\$ \d/.test(await p.locator('main').innerText()));
 await aba(p, 'Lançar'); await folha(p).getByLabel('O que você gastou?').fill('padaria 12 pix itaú'); await foto(p, '21-central'); await folha(p).getByRole('button', { name: 'Lançar', exact: true }).click(); await salvar(p); assert.equal(sql("select valor from lancamentos where descricao='Padaria'"), '1200');
 // conta sem vencimento: guarda, não vence, e completa depois
 await bt(p, 'Conta fixa').click(); await folha(p).getByLabel('Nome').fill('Streaming'); await folha(p).getByLabel('Valor', { exact: true }).fill('40,90'); await folha(p).getByText('não gera aviso').waitFor(); await salvar(p); assert.equal(sql("select dia is null and valor=4090 from contas_fixas where nome='Streaming'"), 't');
@@ -143,6 +144,14 @@ await bt(p, 'Conta fixa').click(); await folha(p).getByLabel('Nome').fill('Music
 await folha(p).getByLabel('Valor', { exact: true }).fill('40,90'); await folha(p).getByLabel('Dia da cobrança').fill('28'); await folha(p).getByLabel('Categoria').selectOption({ label: 'Lazer' }); await foto(p, '24-cartao'); await salvar(p);
 await aba(p, 'A vencer'); await p.locator('.item', { hasText: 'Débito automático em Itaú Ana' }).first().getByText('Automático', { exact: true }).waitFor(); await p.locator('.item', { hasText: 'Entra na fatura Nubank' }).first().waitFor(); await foto(p, '25-vencer');
 sql("select privado.lancar_sozinhas((now() at time zone 'America/Sao_Paulo')::date)"); if (sql("select (now() at time zone 'America/Sao_Paulo')::date = current_date") === 't') { await p.reload(); await p.locator('.item', { hasText: 'Seguro' }).getByText('Automático').first().waitFor(); }
+// painel com dados: meta, comparação com o mês anterior, conta sem dia, celular e computador
+sql("insert into lancamentos(tipo,valor,descricao,data,conta_id,categoria_id,criado_por) select 'gasto', 25000, 'Mercado antigo', (date_trunc('month', current_date) - interval '1 month')::date, c.id, k.id, (select user_id from membros where nome='Ana') from contas c, categorias k where c.nome='Itaú Ana' and k.nome='Mercado'");
+await p.reload(); await aba(p, 'Painel'); await p.getByText(/que em (janeiro|fevereiro|março|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)/).first().waitFor();
+await p.screenshot({ path: `${fotos}/31-painel.png`, fullPage: true }); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390);
+await p.getByRole('button', { name: /sendo .* de contas fixas/ }).first().click(); await folha(p).getByText('Conta fixa', { exact: true }).first().waitFor(); await foto(p, '32-comprometido'); await bt(p, 'Fechar').click();
+await p.setViewportSize({ width: 1280, height: 900 }); await p.screenshot({ path: `${fotos}/33-painel-mac.png`, fullPage: true }); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 1280);
+await p.locator('main .fichas').getByRole('button', { name: 'Loja' }).click(); assert.ok(await p.getByText('C6 Loja').count()); assert.equal(await p.locator('main').getByText('Itaú Ana').count(), 0); await p.screenshot({ path: `${fotos}/34-painel-loja.png`, fullPage: true });
+await p.locator('main .fichas').getByRole('button', { name: 'Casa' }).click(); await p.setViewportSize({ width: 390, height: 844 });
 // estranho logado e anônimo não veem nem gravam nada
 const api = (cam, tok, op = {}) => fetch('http://127.0.0.1:3055/' + cam, { ...op, headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) } });
 const est = jwt(sql("select id from auth.users where email='estranho@x.com'")), eu = jwt(sql("select user_id from membros where nome='Ana'"));

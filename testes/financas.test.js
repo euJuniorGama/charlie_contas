@@ -41,3 +41,17 @@ test('débito automático e cartão', () => {
   const cs = contas.map((c) => ({ ...c, ativa: true })), v = f.aVencer('2026-12-01', cs, [fx({ pagamento: 'debito', conta_id: 'a' }), fx({ pagamento: 'cartao', conta_id: 'x' })], [], [], [{ conta_fixa_id: 'debito', competencia: '2026-12-01' }]);
   eq(v.map((i) => [i.nome, i.vencimento, i.sozinha]), [['debito', '2026-11-15', null], ['cartao', '2026-11-15', null], ['debito', '2026-12-15', null], ['cartao', '2026-12-15', 'cartao']]);
 });
+test('painel: comprometido, falta lançar e comparação', () => {
+  const cs = [{ id: 'a', nome: 'A', tipo: 'conta', caixa_id: 'casa', ativa: true }, { id: 'x', nome: 'X', tipo: 'cartao', caixa_id: 'casa', ativa: true, dia_fechamento: 3, dia_vencimento: 10 }, { id: 'e', nome: 'E', tipo: 'conta', caixa_id: 'loja', ativa: true }];
+  const fx = (o) => ({ nome: o.id, valor: 100, dia: null, inicio: '2026-12-01', fim: null, ativa: true, caixa_id: 'casa', pagamento: 'manual', ...o });
+  const fixas = [fx({ id: 'semdia' }), fx({ id: 'parc', dia: 5, parcela_inicial: 1, fim: '2027-01-01' }), fx({ id: 'car', dia: 20, pagamento: 'cartao', conta_id: 'x', automatico_desde: '2026-12-01' }), fx({ id: 'varia', dia: 5, valor: null, valor_variavel: true }), fx({ id: 'loja', caixa_id: 'loja' })];
+  const g = (o) => ({ tipo: 'gasto', conta_id: 'a', categoria_id: 'c', valor: 10, ...o });
+  const lancs = [g({ data: '2026-12-10', conta_id: 'x', fatura: '2027-01-01', valor: 7 }), g({ data: '2026-12-05', conta_fixa_id: 'parc', competencia: '2026-12-01' }), g({ data: '2026-11-28' }), g({ data: '2026-11-29', valor: 99 }), g({ data: '2026-12-01', conta_id: 'e' })];
+  const r = f.comprometido('2027-01-01', 3, 'casa', cs, fixas, lancs);
+  // jan: sem dia 100 + cartão de 20/12 100; parcela 2/2 100 + fatura 7. fev: a de 20/01 no cartão.
+  eq(r.map((m) => [m.mes, m.fixas, m.parcelas, m.semValor]), [['2027-01-01', 200, 107, 1], ['2027-02-01', 200, 0, 1], ['2027-03-01', 200, 0, 1]]);
+  eq(r[0].itens.find((i) => i.tipo === 'parcelas' && i.nome.startsWith('parc')).nome, 'parc 2/2');
+  eq(f.faltaLancar('2026-12-01', 'casa', cs, fixas, lancs, [], []), { valor: 200, semValor: 1 });
+  const c = f.compararCategorias('2026-12-28', 'casa', cs, lancs); eq([c.total, c.antes, c.corte], [17, 10, '2026-11-28']);
+  eq(f.compararCategorias('2026-11-30', 'casa', cs, lancs).corte, '2026-10-31');
+});
