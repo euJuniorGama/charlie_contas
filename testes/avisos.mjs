@@ -8,7 +8,7 @@ const jwt = (o) => { const c = b64({ alg: 'HS256', typ: 'JWT' }) + '.' + b64({ e
 
 // ---- regra das pendências, com datas fixas
 const A = '00000000-0000-0000-0000-00000000000a', B = '00000000-0000-0000-0000-00000000000b';
-sql(`set client_min_messages=error; truncate auth.users cascade; delete from lancamentos; delete from contas_fixas; update config_push set publica=null, privada=null;
+sql(`set client_min_messages=error; truncate auth.users cascade; delete from avisos_enviados; delete from lancamentos; delete from contas_fixas; update config_push set publica=null, privada=null;
 insert into auth.users(id,email) values('${A}','a@x.com'),('${B}','b@x.com'); insert into membros values('${A}','Ana'),('${B}','Bia');`);
 const fixa = (nome, o) => { const c = { caixa_id: "(select id from caixas where tipo='casa')", nome: `'${nome}'`, ...o }; sql(`insert into contas_fixas(${Object.keys(c)}) values(${Object.values(c)})`); };
 fixa('Luz', { valor_variavel: true, lembrete_dia: 30, dia: 10, inicio: "'2027-01-01'" });
@@ -27,10 +27,30 @@ assert.ok(pend('2027-02-28').includes('Luz valor 2027-03-10 Ana'));             
 assert.ok(pend('2027-02-27').includes('Sofa 10/10 vence 2027-03-01 Bia') && !pend('2027-03-31').some((x) => /Sofa/.test(x)));      // acaba na última parcela
 sql("insert into valores_mes select id,'2027-01-01',9900 from contas_fixas where nome='Luz'"); assert.ok(!pend('2026-12-30').some((x) => /Luz/.test(x)));
 
+// ---- débito automático e cartão
+sql(`delete from contas_fixas; delete from contas; insert into contas(id,caixa_id,nome,tipo,dia_fechamento,dia_vencimento) select ('00000000-0000-0000-0000-0000000000'||x.s)::uuid, k.id, x.n, x.t, x.f, x.v from caixas k, (values ('c1','Banco','conta',null,null),('c2','Cartao','cartao',3,10)) x(s,n,t,f,v) where k.tipo='casa'`);
+const CT = "'00000000-0000-0000-0000-0000000000c1'", CC = "'00000000-0000-0000-0000-0000000000c2'", cat = "(select id from categorias where nome='Moradia')", lancar = (d) => sql(`select privado.lancar_sozinhas('${d}')`);
+fixa('Deb', { valor: 5000, dia: 15, inicio: "'2027-01-01'", pagamento: "'debito'", conta_id: CT, categoria_id: cat });
+fixa('Car', { valor: 4090, dia: 5, inicio: "'2027-01-01'", pagamento: "'cartao'", conta_id: CC, categoria_id: cat });
+fixa('DebVar', { valor_variavel: true, lembrete_dia: 1, dia: 20, inicio: "'2027-01-01'", pagamento: "'debito'", conta_id: CT, categoria_id: cat, avisar_user: `'${A}'` });
+sql("update contas_fixas set automatico_desde='2027-01-02'"); assert.notEqual(sql("select min(automatico_desde) from contas_fixas"), '2027-01-02'); // o app não deixa mudar essa data
+sql("alter table contas_fixas disable trigger validar_conta_fixa; update contas_fixas set automatico_desde='2027-01-02'; alter table contas_fixas enable trigger validar_conta_fixa");
+assert.throws(() => fixa('Ruim', { valor: 1, dia: 1, inicio: "'2027-01-01'", pagamento: "'cartao'", conta_id: CT, categoria_id: cat }));
+assert.equal(lancar('2027-01-04'), '0'); assert.equal(lancar('2027-01-05'), '1'); assert.equal(lancar('2027-01-05'), '0');
+assert.equal(sql("select descricao||' '||forma||' '||data||' '||fatura||' '||(criado_por is null) from lancamentos"), 'Car credito 2027-01-05 2027-02-01 true');
+assert.deepEqual(pend('2027-01-12').filter((x) => !/DebVar/.test(x)), []); assert.deepEqual(pend('2027-01-13').filter((x) => /Deb d/.test(x)), ['Deb debito 2027-01-15 Ana', 'Deb debito 2027-01-15 Bia']);
+assert.equal(lancar('2027-01-20'), '1'); assert.ok(pend('2027-01-20').includes('DebVar valor 2027-01-20 Ana')); // variável espera o valor
+sql("insert into valores_mes select id,'2027-01-01',7700 from contas_fixas where nome='DebVar'"); assert.equal(lancar('2027-01-21'), '1'); assert.equal(sql("select valor||' '||data from lancamentos where descricao='DebVar'"), '7700 2027-01-20');
+sql("delete from lancamentos where descricao='Deb'"); assert.equal(lancar('2027-01-22'), '0');                 // apagado não volta
+assert.ok(!pend('2027-02-07').some((x) => /Fatura/.test(x))); assert.ok(pend('2027-02-08').includes('Fatura Cartao fatura 2027-02-10 Ana')); // só a fatura avisa
+sql(`insert into lancamentos(tipo,valor,data,conta_id,conta_destino_id,fatura) values('pagamento_fatura',4090,'2027-02-08',${CT},${CC},'2027-02-01')`); assert.ok(!pend('2027-02-08').some((x) => /Fatura/.test(x)));
+for (const [d, fe, ve] of [['2026-12-02', 3, 10], ['2026-12-03', 3, 10], ['2026-12-27', 28, 5], ['2026-12-28', 28, 5], ['2027-02-28', 31, 7], ['2027-01-30', 31, 31]]) assert.equal(sql(`select privado.fatura_de('${d}',${fe},${ve})`), (await import('../docs/financas.js')).faturaDe(d, { dia_fechamento: fe, dia_vencimento: ve }), d);
+sql('delete from lancamentos');
+
 // ---- envio
 sql('delete from contas_fixas');
 const hoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }), em2 = new Date(Date.parse(hoje) + 2 * 864e5).toISOString().slice(0, 10);
-fixa('Internet', { valor: 12990, dia: +em2.slice(8), inicio: `'${em2.slice(0, 7)}-01'` }); fixa('Gas', { valor: 100, dia: +em2.slice(8), inicio: `'${em2.slice(0, 7)}-01'`, avisar_user: `'${B}'` });
+fixa('Internet', { valor: 12990, dia: +em2.slice(8), inicio: `'${em2.slice(0, 7)}-01'` }); fixa('Deb', { valor: 5000, dia: +em2.slice(8), inicio: `'${em2.slice(0, 7)}-01'`, avisar_user: `'${A}'`, pagamento: "'debito'", conta_id: CT, categoria_id: cat }); fixa('Gas', { valor: 100, dia: +em2.slice(8), inicio: `'${em2.slice(0, 7)}-01'`, avisar_user: `'${B}'` });
 const ap = {}; for (const n of ['ana', 'bia', 'morto']) { const e = crypto.createECDH('prime256v1'); e.generateKeys(); ap[n] = { e, auth: crypto.randomBytes(16) }; }
 const reg = (n, u) => sql(`insert into aparelhos(endpoint,user_id,p256dh,auth) values('https://localhost:8443/${n}','${u}','${ap[n].e.getPublicKey('base64url')}','${ap[n].auth.toString('base64url')}')`);
 reg('ana', A); reg('bia', B); reg('morto', A);
@@ -50,8 +70,9 @@ try {
   assert.equal((await chamar({}))[0], 401); assert.equal((await chamar({ 'x-segredo': 'errado' }))[0], 401); assert.equal((await chamar({ authorization: 'Bearer ' + jwt({ role: 'anon' }) }))[0], 401);
   assert.deepEqual(await chamar({ 'x-segredo': segredo }), [200, { enviados: 0 }]); assert.equal(sql('select count(*) from avisos_enviados'), '0'); // serviço fora do ar: nada fica marcado como enviado
   assert.equal(sql("select count(*) from aparelhos where endpoint like '%morto'"), '0'); fora = false;
-  assert.deepEqual(await chamar({ 'x-segredo': segredo }), [200, { enviados: 3 }]); assert.deepEqual(await chamar({ 'x-segredo': segredo }), [200, { enviados: 0 }]);
-  assert.deepEqual(recebidos.map(([n, m]) => `${n} ${m.titulo} ${m.numero}`).sort(), ['ana Internet vence em 2 dias 1', 'bia Gas vence em 2 dias 2', 'bia Internet vence em 2 dias 2']); assert.match(recebidos.find(([, m]) => /Internet/.test(m.titulo))[1].corpo, /^R\$ 129,90, vencimento/);
+  assert.deepEqual(await chamar({ 'x-segredo': segredo }), [200, { enviados: 4 }]); assert.deepEqual(await chamar({ 'x-segredo': segredo }), [200, { enviados: 0 }]);
+  assert.deepEqual(recebidos.map(([n, m]) => `${n} ${m.titulo} ${m.numero}`).sort(), ['ana Deb debita em 2 dias 1', 'ana Internet vence em 2 dias 1', 'bia Gas vence em 2 dias 2', 'bia Internet vence em 2 dias 2']); assert.match(recebidos.find(([, m]) => /Internet/.test(m.titulo))[1].corpo, /^R\$ 129,90, vencimento/);
+  assert.match(recebidos.find(([, m]) => /Deb/.test(m.titulo))[1].corpo, /^Deixe R\$ 50,00 em Banco\. Débito automático dia/);
   recebidos.length = 0; assert.deepEqual(await chamar({ authorization: 'Bearer ' + jwt({ sub: A, role: 'authenticated' }) }, { acao: 'teste' }), [200, { aparelhos: 1 }]); assert.equal(recebidos[0][0], 'ana');
   console.log('AVISOS CERTOS');
 } catch (e) { console.log(e, log); process.exitCode = 1; } finally { process.kill(-d.pid); push.close(); api.close(); setTimeout(() => process.exit(), 300); }

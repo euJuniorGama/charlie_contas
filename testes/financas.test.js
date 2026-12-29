@@ -36,3 +36,8 @@ test('a vencer', () => {
   const v = f.aVencer('2027-01-01', contas, fixas, [...lancs, { tipo: 'gasto', valor: 1, conta_id: 'a', data: D, conta_fixa_id: 'f', competencia: '2026-12-01' }]);
   eq(v.map((i) => [i.nome, i.vencimento, i.valor]), [['Aluguel', '2026-11-30', 1], ['Fatura X', '2027-01-10', 5000], ['Aluguel', '2027-01-31', 1]]);
 });
+test('débito automático e cartão', () => {
+  const fx = (o) => ({ id: o.pagamento, nome: o.pagamento, valor: 10, dia: 15, inicio: '2026-11-01', fim: null, ativa: true, caixa_id: 'casa', automatico_desde: '2026-12-01', ...o });
+  const cs = contas.map((c) => ({ ...c, ativa: true })), v = f.aVencer('2026-12-01', cs, [fx({ pagamento: 'debito', conta_id: 'a' }), fx({ pagamento: 'cartao', conta_id: 'x' })], [], [], [{ conta_fixa_id: 'debito', competencia: '2026-12-01' }]);
+  eq(v.map((i) => [i.nome, i.vencimento, i.sozinha]), [['debito', '2026-11-15', null], ['cartao', '2026-11-15', null], ['debito', '2026-12-15', null], ['cartao', '2026-12-15', 'cartao']]);
+});

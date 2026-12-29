@@ -119,7 +119,8 @@ export const nomeNoMes = (c, mes) => (c.parcela_inicial ? `${c.nome} ${c.parcela
 export const totalParcelas = (c) => c.parcela_inicial + mesesEntre(c.inicio, c.fim);
 
 // Tudo que está em aberto até o fim do mês informado, incluindo o que atrasou. Valor nulo = conta variável ainda sem o valor do mês.
-export function aVencer(ateMes, contas, fixas, lancs, valores = []) {
+export function aVencer(ateMes, contas, fixas, lancs, valores = [], sozinhas = []) {
+  const jaLancada = new Set(sozinhas.map((s) => s.conta_fixa_id + s.competencia));
   const pagas = new Set(lancs.filter((l) => l.conta_fixa_id).map((l) => l.conta_fixa_id + l.competencia));
   const informado = new Map(valores.map((v) => [v.conta_fixa_id + v.competencia, v.valor]));
   const itens = faturasAbertas(contas, lancs).filter((f) => f.fatura <= ateMes)
@@ -127,7 +128,11 @@ export function aVencer(ateMes, contas, fixas, lancs, valores = []) {
   for (const c of fixas) {
     if (!c.ativa || !c.dia) continue; // sem dia de vencimento, não há o que vencer
     for (let m = c.inicio; m <= ateMes && (!c.fim || m <= c.fim); m = somaMeses(m, 1)) {
-      if (!pagas.has(c.id + m)) itens.push({ tipo: 'fixa', nome: nomeNoMes(c, m), valor: informado.get(c.id + m) ?? c.valor ?? null, vencimento: diaNoMes(m, c.dia), caixa_id: c.caixa_id, fixa: c, competencia: m });
+      if (pagas.has(c.id + m)) continue;
+      const vencimento = diaNoMes(m, c.dia), conta = c.conta_id && contas.find((x) => x.id === c.conta_id);
+      // Débito automático ou cartão: o app lança no dia. Se já lançou e alguém apagou, ou se é de antes do cadastro, vira manual.
+      const sozinha = !!conta?.ativa && c.pagamento !== 'manual' && vencimento >= c.automatico_desde && !jaLancada.has(c.id + m);
+      itens.push({ tipo: 'fixa', nome: nomeNoMes(c, m), valor: informado.get(c.id + m) ?? c.valor ?? null, vencimento, caixa_id: c.caixa_id, fixa: c, competencia: m, sozinha: sozinha ? c.pagamento : null, conta });
     }
   }
   return itens.sort((a, b) => a.vencimento.localeCompare(b.vencimento));

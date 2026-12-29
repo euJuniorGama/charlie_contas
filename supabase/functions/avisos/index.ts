@@ -32,7 +32,7 @@ async function config() {
 }
 
 type Aparelho = { endpoint: string; user_id: string; p256dh: string; auth: string };
-type Pendencia = { user_id: string; conta_fixa_id: string; competencia: string; tipo: string; nome: string; valor: number | null; vencimento: string };
+type Pendencia = { user_id: string; item_id: string; competencia: string; tipo: string; nome: string; valor: number | null; vencimento: string; conta: string | null };
 
 async function enviar(a: Aparelho, chaves: { publica: string; privada: string }, aviso: unknown) {
   try {
@@ -54,12 +54,15 @@ async function enviar(a: Aparelho, chaves: { publica: string; privada: string },
 
 const reais = (c: number) => "R$ " + (c / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2 });
 const dia = (d: string) => d.slice(8) + "/" + d.slice(5, 7);
-const contar = (l: Pendencia[]) => new Set(l.map((p) => p.conta_fixa_id + p.competencia)).size;
+// Débito automático só avisa: não conta como pendência no ícone.
+const contar = (l: Pendencia[]) => new Set(l.filter((p) => p.tipo !== "debito").map((p) => p.item_id + p.competencia)).size;
 function texto(p: Pendencia, hoje: string) {
   if (p.tipo === "valor") return { titulo: `Qual o valor de ${p.nome}?`, corpo: `Vence dia ${dia(p.vencimento)}. Toque para informar o valor do mês.` };
   const faltam = Math.round((Date.parse(p.vencimento) - Date.parse(hoje)) / 86400000);
+  const quando = faltam === 0 ? "hoje" : faltam === 1 ? "amanhã" : `em ${faltam} dias`;
+  if (p.tipo === "debito") return { titulo: `${p.nome} debita ${quando}`, corpo: (p.valor ? `Deixe ${reais(p.valor)}` : "Informe o valor e deixe saldo") + ` em ${p.conta}. Débito automático dia ${dia(p.vencimento)}.` };
   return {
-    titulo: `${p.nome} vence ${faltam === 0 ? "hoje" : faltam === 1 ? "amanhã" : `em ${faltam} dias`}`,
+    titulo: `${p.nome} vence ${quando}`,
     corpo: (p.valor ? reais(p.valor) : "Valor ainda não informado") + `, vencimento ${dia(p.vencimento)}.`,
   };
 }
@@ -73,11 +76,11 @@ async function enviarPendentes(chaves: { publica: string; privada: string }) {
   for (const p of todas) {
     const meus = aparelhos.filter((a) => a.user_id === p.user_id);
     if (!meus.length || p.vencimento < hoje) continue;
-    const chave = { conta_fixa_id: p.conta_fixa_id, competencia: p.competencia, tipo: p.tipo, user_id: p.user_id };
+    const chave = { item_id: p.item_id, competencia: p.competencia, tipo: p.tipo, user_id: p.user_id };
     // Reserva antes de enviar, para duas execuções nunca mandarem o mesmo aviso.
-    const novo = await ler<unknown[]>(db.from("avisos_enviados").upsert(chave, { onConflict: "conta_fixa_id,competencia,tipo,user_id", ignoreDuplicates: true }).select("tipo"));
+    const novo = await ler<unknown[]>(db.from("avisos_enviados").upsert(chave, { onConflict: "item_id,competencia,tipo,user_id", ignoreDuplicates: true }).select("tipo"));
     if (!novo.length) continue;
-    const aviso = { ...texto(p, hoje), numero: contar(todas.filter((x) => x.user_id === p.user_id)), marca: p.conta_fixa_id + p.competencia + p.tipo };
+    const aviso = { ...texto(p, hoje), numero: contar(todas.filter((x) => x.user_id === p.user_id)), marca: p.item_id + p.competencia + p.tipo };
     const ok = await Promise.all(meus.map((a) => enviar(a, chaves, aviso)));
     if (ok.some(Boolean)) enviados++;
     else await db.from("avisos_enviados").delete().match(chave); // tenta de novo na próxima hora
