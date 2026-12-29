@@ -490,7 +490,7 @@ function telaEntrar(modo = 'entrar') {
     } catch (x) { erro.textContent = x.pronto ? x.message : explicar(x); erro.hidden = false; botao.disabled = false; }
   };
   const link = (t, m) => h('button.texto', { type: 'button', onclick: () => telaEntrar(m) }, t);
-  app.replaceChildren(h('main', { style: 'padding-top:12vh' }, h('h1', { style: 'font-size:1.9rem;margin-bottom:4px' }, 'Contas da Casa'), h('p.suave', { style: 'margin-bottom:24px' }, { entrar: 'Entre para lançar e acompanhar.', novo: 'Use o código que você recebeu para criar seu acesso.', senha: 'Use o código que você recebeu para escolher uma senha nova.' }[modo]),
+  app.replaceChildren(h('main', { style: 'padding-top:4vh' }, h('img.marca-app', { src: 'icones/lobo-512.png', alt: '' }), h('h1', { style: 'font-size:1.9rem;margin-bottom:4px' }, 'Contas da Casa'), h('p.suave', { style: 'margin-bottom:24px' }, { entrar: 'Entre para lançar e acompanhar.', novo: 'Use o código que você recebeu para criar seu acesso.', senha: 'Use o código que você recebeu para escolher uma senha nova.' }[modo]),
     h('form', { onsubmit: enviar }, erro, modo !== 'entrar' && campo('Código', cod), modo === 'novo' && campo('Seu nome', nome), modo !== 'senha' && campo('E-mail', email), campo(modo === 'entrar' ? 'Senha' : 'Senha, com 8 caracteres ou mais', senha), botao),
     h('div.acoes', null, modo === 'entrar' ? link('Tenho um código', 'novo') : link('Já tenho acesso', 'entrar'), modo === 'novo' ? link('Esqueci a senha', 'senha') : modo === 'senha' && link('Primeiro acesso', 'novo'))));
 }
