@@ -165,6 +165,34 @@ for (const larg of [768, 1024, 1280, 1728]) { await p.setViewportSize({ width: l
 await p.setViewportSize({ width: 1280, height: 900 }); await p.screenshot({ path: `${fotos}/33-painel-mac.png`, fullPage: true }); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 1280);
 await p.locator('main .fichas').getByRole('button', { name: 'Loja' }).click(); assert.ok(await p.getByText('C6 Loja').count()); assert.equal(await p.locator('main').getByText('Itaú Ana').count(), 0); await p.screenshot({ path: `${fotos}/34-painel-loja.png`, fullPage: true });
 await p.locator('main .fichas').getByRole('button', { name: 'Casa' }).click(); await p.setViewportSize({ width: 390, height: 844 });
+// iPhone: nada passa da largura, campos não se sobrepõem e nenhum tem letra menor que 16 px (o Safari daria zoom).
+// O campo de data do iPhone nasce mais largo que o pedido; o :where imita isso com a menor prioridade.
+await p.addStyleTag({ content: ':where(input[type=date], input[type=month]) { min-width: 230px; }' });
+const medir = (raiz) => p.evaluate((raiz) => {
+  const el = document.querySelector(raiz), larg = document.documentElement.clientWidth, ruins = [], vis = (e) => e.checkVisibility() && e.getBoundingClientRect().width > 0;
+  if ((raiz === '#folha' && el.scrollWidth > el.clientWidth + 1) || document.documentElement.scrollWidth > larg) ruins.push(`rola ${el.scrollWidth}/${el.clientWidth} pág ${document.documentElement.scrollWidth}/${larg}`);
+  const campos = [...el.querySelectorAll('input:not([type=checkbox]):not([type=file]), select')].filter(vis), cx = campos.map((c) => c.getBoundingClientRect()), nome = (c) => (c.closest('label')?.innerText || c.placeholder || c.type).split('\n')[0];
+  campos.forEach((c, i) => { if (parseFloat(getComputedStyle(c).fontSize) < 16) ruins.push('letra ' + nome(c)); if (cx[i].left < 0 || cx[i].right > larg) ruins.push('fora ' + nome(c));
+    for (let j = i + 1; j < campos.length; j++) if (cx[i].left < cx[j].right - 1 && cx[j].left < cx[i].right - 1 && cx[i].top < cx[j].bottom - 1 && cx[j].top < cx[i].bottom - 1) ruins.push(`${nome(c)} sobre ${nome(campos[j])}`); });
+  return ruins;
+}, raiz);
+const achados = [];
+for (const larg of [320, 375, 390, 430]) {
+  await p.setViewportSize({ width: larg, height: 800 }); const ver = async (n, raiz = 'main') => { for (const x of await medir(raiz)) achados.push(`${larg} ${n}: ${x}`); };
+  const folhas = { 'Início': [['Conta fixa', ['O valor é', 'varia'], ['Tipo', 'ate'], ['Tipo', 'parcelas']], ['Entrada fixa', ['Repete', 'ate']], ['Entrada'], ['Transferir'], ['Pagar fatura'], ['Nova meta'], ['Nova conta', ['Tipo', 'cartao']]] };
+  for (const t of ['Início', 'Painel', 'Metas', 'A vencer', 'Mês', 'Ajustes']) {
+    if (t === 'Mês') { await aba(p, 'Painel'); await bt(p, 'Ver o mês').click(); } else if (t === 'Ajustes') { await aba(p, 'Início'); await bt(p, 'Ajustes').click(); } else await aba(p, t);
+    await ver(t);
+    for (const [b, ...trocas] of folhas[t] || []) { await p.locator('.atalhos').getByRole('button', { name: b, exact: true }).click(); await ver(b, '#folha'); for (const [c, v] of trocas) { await folha(p).getByLabel(c).first().selectOption(v); await ver(`${b}, ${v}`, '#folha'); } if (b === 'Conta fixa') await foto(p, `50-fixa-${larg}`); if (b === 'Nova meta') await foto(p, `51-meta-${larg}`); await bt(p, 'Fechar').click(); }
+    if (t === 'Ajustes') for (const n of ['Itaú Ana', 'Nubank', 'Mercado', 'Loja']) { await p.locator('.item', { hasText: n }).first().click(); await ver('editar ' + n, '#folha'); await bt(p, 'Fechar').click(); }
+  }
+}
+assert.deepEqual(achados, []); await p.setViewportSize({ width: 390, height: 844 });
+// teclado aberto (imitado): a folha cabe na parte visível e o campo ativo aparece
+await aba(p, 'Início'); await p.locator('.atalhos').getByRole('button', { name: 'Conta fixa', exact: true }).click(); await folha(p).getByLabel('Primeiro mês').focus();
+const teclado = (alt) => p.evaluate((alt) => { Object.defineProperty(visualViewport, 'height', { value: alt, configurable: true }); visualViewport.dispatchEvent(new Event('resize')); }, alt);
+await teclado(480); const [fo, ca] = await Promise.all([folha(p).boundingBox(), folha(p).getByLabel('Primeiro mês').boundingBox()]); assert.ok(fo.y >= 0 && fo.y + fo.height <= 481 && ca.y > 0 && ca.y + ca.height <= 480, JSON.stringify([fo, ca])); await foto(p, '52-teclado');
+await teclado(844); assert.equal(await p.evaluate(() => document.documentElement.classList.contains('teclado')), false); await bt(p, 'Fechar').click();
 // estranho logado e anônimo não veem nem gravam nada
 const api = (cam, tok, op = {}) => fetch('http://127.0.0.1:3055/' + cam, { ...op, headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) } });
 const est = jwt(sql("select id from auth.users where email='estranho@x.com'")), eu = jwt(sql("select user_id from membros where nome='Ana'"));

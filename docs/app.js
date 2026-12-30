@@ -731,6 +731,15 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register('sw.js');
   navigator.serviceWorker.addEventListener('message', async (e) => { if (e.data?.ir === 'vencer' && S.eu && !folha.open) { try { await carregar(); } catch { /* mostra o que tem */ } ir('vencer'); } });
 }
+// O teclado do celular cobre a página sem avisar o CSS: mede a parte visível e mantém o campo dentro dela.
+const visivel = window.visualViewport;
+function ajustarTeclado(e) {
+  const raiz = document.documentElement, campoAtivo = document.activeElement, aberto = innerHeight - visivel.height * visivel.scale > 120 && /^(INPUT|SELECT)$/.test(campoAtivo?.tagName);
+  raiz.style.setProperty('--visivel', visivel.height + 'px'); raiz.style.setProperty('--visivel-topo', visivel.offsetTop + 'px');
+  const mudou = raiz.classList.toggle('teclado', aberto);
+  if (mudou && e.type === 'resize' && folha.contains(campoAtivo)) campoAtivo.scrollIntoView({ block: 'center' });
+}
+if (visivel) for (const ev of ['resize', 'scroll']) visivel.addEventListener(ev, ajustarTeclado);
 // A abertura fica só o tempo do desenho ou do carregamento, o que terminar por último. Tocar pula.
 const abertura = document.getElementById('abertura');
 function fecharAbertura() { abertura.classList.add('fim'); setTimeout(() => abertura.remove(), 350); }
