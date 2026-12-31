@@ -131,6 +131,15 @@ img.inicial { object-fit: cover; padding: 0; }
 .marca-topo .lobo { --traco: 21; height: 26px; aspect-ratio: 288 / 336; } .marca-topo .nome { display: flex; gap: 8px; } .marca-topo .nome svg { width: 84px; }
 nav.abas { z-index: 3; } #aviso { z-index: 4; }
 
+.modo { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 12px; border: 1px solid var(--linha); border-radius: 16px; background: var(--cartao); } .modo.tres { grid-template-columns: repeat(3, auto); }
+.modo button { border: 0; background: none; border-radius: 12px; padding: 8px 6px; color: var(--suave); } .modo button[aria-pressed=true] { background: linear-gradient(100deg, #ecae5c, #fdd68c 55%, #ecae5c); color: var(--sobre-ouro); font-weight: 650; }
+.consultar { display: flex; align-items: center; gap: 14px; width: 100%; margin: 14px 0; padding: 12px 16px; border-radius: 20px; text-align: left; } .consultar .icone { color: var(--ouro); } .consultar > span:nth-child(2) { flex: 1; min-width: 0; } .consultar strong, .consultar span span { display: block; font-weight: 400; } .consultar strong { font-weight: 650; }
+.filtros { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr)); gap: 0 12px; } .resumo .grande { font-size: 1.75rem; }
+.secoes > section > .topo { margin-top: 20px; }
+@media (max-width: 699px) { .filtros > :last-child { grid-column: 1 / -1; } }
+@media (max-width: 999px) { .so-pc { display: none !important; } }
+@media (min-width: 1000px) { .modo.tres { max-width: 520px; } .consultar { max-width: 520px; } }
+
 /* Teclado aberto: a folha ocupa só a parte visível da tela, para o campo não ficar embaixo do teclado */
 .teclado dialog { top: var(--visivel-topo); bottom: auto; margin: 0 auto; max-height: var(--visivel); border-radius: 0 0 20px 20px; padding-bottom: 20px; }
 @media (max-width: 999px) { .teclado nav.abas { display: none; } }

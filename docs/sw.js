@@ -1,5 +1,5 @@
 // Guarda só a casca do app para abrir rápido e sem sinal. Dados nunca ficam em cache.
-const CACHE = 'contas-v12';
+const CACHE = 'contas-v13';
 const CASCA = ['./', 'index.html', 'estilo.css', 'app.js', 'leitor.js', 'financas.js', 'config.js', 'vendor/supabase.js', 'vendor/instrument-sans-latin-wght-normal.woff2', 'manifest.webmanifest', 'icones/lobo-192.png'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CASCA)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));

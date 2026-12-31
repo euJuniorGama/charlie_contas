@@ -80,3 +80,12 @@ test('lançamento anterior ao saldo informado não conta duas vezes', () => {
   eq(f.saldos(cs, lancs, '2026-12-28').a, 95000); eq(f.saldos(cs, lancs, '2026-12-06').a, 140000); eq(f.saldos(cs, lancs, '2026-11-30').a, -160000);
   const [e] = f.equilibrio('2026-12-28', 1, 'casa', { contas: cs, lancs, fixas: [], valores: [], sozinhas: [], metas: [], entradas: [] }); eq([e.anterior, e.entrou, e.saiu, e.fim], [-160000, 300000, 45000, 95000]);
 });
+test('parcelamentos: cadastrados e do cartão', () => {
+  const cs = [{ id: 'x', nome: 'X', tipo: 'cartao', caixa_id: 'casa', dia_fechamento: 3, dia_vencimento: 10 }, { id: 'a', nome: 'A', tipo: 'conta', caixa_id: 'casa' }];
+  const compra = f.parcelar({ tipo: 'gasto', descricao: 'TV', valor: 10000, data: '2026-12-01', parcelas: 3, conta_id: 'x' }, cs[0], 'g');
+  const pago = { tipo: 'pagamento_fatura', valor: compra[0].valor, conta_id: 'a', conta_destino_id: 'x', fatura: compra[0].fatura, data: '2026-12-10' };
+  const fixas = [{ id: 's', nome: 'S', ativa: true, caixa_id: 'casa', parcela_inicial: 3, inicio: '2026-12-01', fim: '2027-07-01', valor: 100 }];
+  const l = f.parcelamentos('casa', cs, fixas, [...compra, pago, { tipo: 'gasto', valor: 100, conta_id: 'a', data: '2026-12-15', conta_fixa_id: 's', competencia: '2026-12-01' }]);
+  eq(l.map((p) => [p.nome, p.pagas, p.total, p.resta, p.fim]), [['TV', 1, 3, 6666, '2027-02-01'], ['S', 3, 10, 700, '2027-07-01']]);
+  eq(f.parcelamentos('loja', cs, fixas, compra), []);
+});

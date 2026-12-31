@@ -175,6 +175,23 @@ export function compararCategorias(hoje, caixaId, contas, lancs) {
   return r;
 }
 
+// Tudo que está parcelado: parcelamentos cadastrados e compras parceladas no cartão. Parcela do cartão conta como paga quando a fatura dela é quitada.
+export function parcelamentos(caixaId, contas, fixas, lancs) {
+  const l = [], abertas = new Set(faturasAbertas(contas, lancs).map((f) => f.cartao + f.fatura));
+  for (const f of fixas) {
+    if (!f.ativa || !f.parcela_inicial || f.caixa_id !== caixaId) continue;
+    const total = totalParcelas(f), pagas = Math.min(total, f.parcela_inicial - 1 + lancs.filter((x) => x.conta_fixa_id === f.id).length);
+    l.push({ nome: f.nome, conta: contas.find((c) => c.id === f.conta_id), valor: f.valor, total, pagas, resta: (total - pagas) * f.valor, fim: f.fim, fixa: f });
+  }
+  const grupos = new Map(), doCaixa = new Map(contas.filter((c) => c.caixa_id === caixaId).map((c) => [c.id, c]));
+  for (const x of lancs) if (x.grupo && x.parcelas && doCaixa.has(x.conta_id)) grupos.set(x.grupo, [...(grupos.get(x.grupo) || []), x]);
+  for (const g of grupos.values()) {
+    g.sort((a, b) => a.parcela - b.parcela);
+    const falta = g.filter((x) => abertas.has(x.conta_id + x.fatura)), fim = g[g.length - 1];
+    l.push({ nome: g[0].descricao || null, categoria_id: g[0].categoria_id, conta: doCaixa.get(g[0].conta_id), valor: (falta[0] || fim).valor, total: fim.parcelas, pagas: fim.parcelas - falta.length, resta: falta.reduce((s, x) => s + x.valor, 0), fim: fim.fatura, compra: g });
+  }
+  return l.sort((a, b) => (a.resta === 0) - (b.resta === 0) || a.fim.localeCompare(b.fim));
+}
 export const previstaEm = (e, mes) => e.ativa && e.inicio <= mes && (!e.fim || e.fim >= mes);
 // Equilíbrio mês a mês, pelo dinheiro que entra e sai das contas: sobra anterior + entradas - saídas - metas.
 // Parte do saldo real no fim do mês passado. A compra no cartão só sai quando a fatura vence, então não conta duas vezes.

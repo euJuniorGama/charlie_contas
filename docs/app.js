@@ -7,7 +7,7 @@ if (window.top !== window.self) throw new Error('Abra o app direto no endereço 
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_CHAVE);
 const app = document.getElementById('app'), folha = document.getElementById('folha');
-const S = { eu: null, aba: 'inicio', oculto: localStorage.getItem('oculto') === '1', rolagem: 0, mes: F.mesDe(F.hoje()), caixa: null, rascunho: '', membros: [], fotos: [], caixas: [], contas: [], categorias: [], metas: [], fixas: [], entradas: [], valores: [], sozinhas: [], pendencias: [], lancs: [] };
+const S = { eu: null, aba: 'inicio', consulta: { ver: 'fixas', conta: '', mes: F.mesDe(F.hoje()), busca: '' }, oculto: localStorage.getItem('oculto') === '1', rolagem: 0, mes: F.mesDe(F.hoje()), caixa: null, rascunho: '', membros: [], fotos: [], caixas: [], contas: [], categorias: [], metas: [], fixas: [], entradas: [], valores: [], sozinhas: [], pendencias: [], lancs: [] };
 
 const TIPOS = { gasto: 'Gasto', receita: 'Entrada', transferencia: 'Transferência', pagamento_fatura: 'Pagamento de fatura', meta: 'Guardar na meta', resgate: 'Tirar da meta' };
 const FORMAS = { pix: 'Pix', debito: 'Débito', dinheiro: 'Dinheiro', boleto: 'Boleto', transferencia: 'Transferência', credito: 'Crédito' };
@@ -32,6 +32,7 @@ function h(tag, attrs, ...filhos) {
 }
 // Ícones em traço, desenhados para o app.
 const TRACOS = {
+  lupa: 'M10.500 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13zM15.500 15.500 20.500 20.500',
   entradaFixa: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M12 12v5M9.500 15l2.500 2.500 2.500-2.500',
   painel: 'M4 20V11M10 20V4M16 20v-6M21 20H3',
   inicio: 'M4 11 12 4l8 7v9h-5v-6H9v6H4z', mes: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', mais: 'M12 5v14M5 12h14', metas: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 12h.01',
@@ -169,7 +170,8 @@ function lancarTexto(texto) {
   folhaLanc({ ...r, texto });
 }
 function folhaLanc(d) {
-  const editando = !!d.id, erro = erroCaixa(), corpo = h('div');
+  const editando = !!d.id, jaParcela = editando && !!d.parcelas, erro = erroCaixa(), corpo = h('div');
+  let parcelado = !jaParcela && Number(d.parcelas) > 1;
   let valorTxt = d.valor ? F.reais(d.valor).replace('R$ ', '') : '', lembrar = true;
   const contas = S.contas.filter((c) => c.ativa || c.id === d.conta_id || c.id === d.conta_destino_id);
   const naoCartao = contas.filter((c) => c.tipo !== 'cartao'), cartoes = contas.filter((c) => c.tipo === 'cartao');
@@ -200,11 +202,12 @@ function folhaLanc(d) {
       const achou = unica(doMes.filter((x) => nome && normal(x.e.nome) === nome)) || unica(cat.filter((x) => x.e.valor === v)) || unica(cat);
       if (achou) { d.entrada_id = achou.e.id; d.entrada_mes = achou.mes; }
     }
-    const total = F.centavos(valorTxt), n = Number(d.parcelas) || 1;
+    const total = F.centavos(valorTxt), n = parcelado && noCartao ? Number(d.parcelas) || 1 : 1;
+    const modo = (t, v) => h('button', { type: 'button', 'aria-pressed': String(parcelado === v), onclick: () => { parcelado = v; pintar(); } }, t), vencFatura = noCartao && dia(F.vencimentoFatura(F.faturaDe(d.data, conta), conta));
     corpo.replaceChildren(...[
-      campo('O que é', selecao(Object.entries(TIPOS), d.tipo, { onchange: (e) => { d.tipo = e.target.value; pintar(); }, disabled: !!d.parcelas && editando })),
+      campo('O que é', selecao(Object.entries(TIPOS), d.tipo, { onchange: (e) => { d.tipo = e.target.value; pintar(); }, disabled: jaParcela })),
       h('div.dupla', null,
-        campo(d.parcelas && editando ? 'Valor desta parcela' : n > 1 ? 'Valor total' : 'Valor', h('input', { inputmode: 'decimal', autocomplete: 'off', placeholder: '0,00', value: valorTxt, oninput: (e) => { valorTxt = e.target.value; }, onchange: () => n > 1 && pintar() })),
+        campo(jaParcela ? 'Valor desta parcela' : parcelado && noCartao ? 'Valor total' : 'Valor', h('input', { inputmode: 'decimal', autocomplete: 'off', placeholder: '0,00', value: valorTxt, oninput: (e) => { valorTxt = e.target.value; }, onchange: () => parcelado && pintar() })),
         campo('Data', h('input', { type: 'date', value: d.data, required: true, onchange: (e) => { d.data = e.target.value || F.hoje(); pintar(); } }))),
       campo('Descrição', h('input', { value: d.descricao || '', maxlength: 200, autocomplete: 'off', oninput: (e) => { d.descricao = e.target.value; } })),
       campo(d.opcoes?.length && !d.conta_id ? 'Qual destas contas?' : dupla ? 'Sai de' : d.tipo === 'receita' || d.tipo === 'resgate' ? 'Entra em' : 'Conta ou cartão',
@@ -213,8 +216,10 @@ function folhaLanc(d) {
       d.natureza && campo('Entre caixas, isto é', selecao(Object.entries(NATUREZAS), d.natureza, { onchange: muda('natureza') })),
       abertas.length > 0 && campo('Fatura', selecao(abertas.map((f) => [f.fatura, `Vence ${dia(f.vencimento)}: ${F.reais(f.valor)} em aberto`]), d.fatura, { onchange: muda('fatura') })),
       [conta, dupla && dest].filter((c) => c && c.tipo !== 'cartao' && d.data < c.saldo_em).slice(0, 1).map((c) => h('p.pequeno.suave', null, `É anterior ao saldo de ${c.nome}, informado em ${dia(c.saldo_em)}. Entra no histórico do mês, sem mudar o saldo de hoje.`))[0],
-      noCartao && !editando && campo('Parcelas', selecao([['', 'À vista'], ...Array.from({ length: 47 }, (_, i) => [i + 2, `${i + 2}x`])], d.parcelas, { onchange: muda('parcelas', true) })),
-      noCartao && !editando && h('p.pequeno.suave', null, (n > 1 && total > 0 ? `${n}x de ${F.reais(Math.floor(total / n))}. ` : '') + `Entra na fatura que vence em ${dia(F.vencimentoFatura(F.faturaDe(d.data, conta), conta))}.`),
+      noCartao && !jaParcela && !d.conta_fixa_id && h('div.modo', { role: 'group', 'aria-label': 'Como foi no cartão' }, modo('À vista', false), modo('Parcelado', true)),
+      noCartao && !jaParcela && !d.conta_fixa_id && parcelado && campo('Em quantas vezes', selecao(Array.from({ length: 47 }, (_, i) => [i + 2, total > 0 ? `${i + 2}x de ${F.reais(Math.floor(total / (i + 2)))}` : `${i + 2}x`]), d.parcelas, { onchange: muda('parcelas', true) }, 'Escolha')),
+      noCartao && !jaParcela && h('p.pequeno.suave', null, n > 1 ? `A 1ª parcela entra na fatura que vence em ${vencFatura}. A última, na de ${nomeMes(F.somaMeses(F.faturaDe(d.data, conta), n - 1))}.` : parcelado ? `A 1ª parcela entra na fatura que vence em ${vencFatura}.` : `Entra na fatura que vence em ${vencFatura}.`),
+      jaParcela && h('p.pequeno.suave', null, `Parcela ${d.parcela} de ${d.parcelas}.`),
       (d.tipo === 'gasto' || d.tipo === 'receita') && !noCartao && campo('Forma', selecao(Object.entries(FORMAS).filter(([k]) => k !== 'credito'), d.forma === 'credito' ? null : d.forma, { onchange: muda('forma') }, 'Não informar')),
       (d.tipo === 'gasto' || d.tipo === 'receita') && campo('Categoria', selecao(cats.map((c) => [c.id, c.nome]), d.categoria_id, { onchange: muda('categoria_id', true) }, 'Escolha')),
       previstas.length > 0 && campo('É uma entrada prevista?', selecao(previstas.map((x) => [chave(x), `${x.e.nome}, ${nomeMes(x.mes)}`]), d.entrada_id ? `${d.entrada_id}|${d.entrada_mes}` : '', { onchange: (e) => { const [i, m] = e.target.value.split('|'); d.entradaEscolhida = true; d.entrada_id = i || null; d.entrada_mes = m || null; } }, 'Não, é uma entrada a mais')),
@@ -235,19 +240,23 @@ function folhaLanc(d) {
     if (comCat && !d.categoria_id) return falta('Escolha a categoria.');
     if (comMeta && !d.meta_id) return falta('Escolha a meta.');
     if (d.tipo === 'resgate' && valor > F.progressoMeta(de(S.metas, d.meta_id), S.lancs.filter((l) => l.id !== d.id), F.hoje()).guardado) return falta('A meta não tem esse valor guardado.');
-    const cartao = d.tipo === 'gasto' && conta.tipo === 'cartao';
+    const cartao = d.tipo === 'gasto' && conta.tipo === 'cartao', emVezes = cartao && parcelado && !d.conta_fixa_id;
+    if (emVezes && !(Number(d.parcelas) > 1)) return falta('Escolha em quantas vezes.');
     const base = { tipo: d.tipo, valor, data: d.data, descricao: (d.descricao || '').trim(), conta_id: conta.id, conta_destino_id: dupla ? dest.id : null, natureza: d.natureza,
       forma: cartao ? 'credito' : comCat ? (d.forma === 'credito' ? null : d.forma) : d.tipo === 'transferencia' ? 'transferencia' : null,
       categoria_id: comCat ? d.categoria_id : null, meta_id: comMeta ? d.meta_id : null, fatura: d.tipo === 'pagamento_fatura' ? d.fatura : null, entrada_id: d.entrada_id || null, entrada_mes: d.entrada_mes || null };
     const fixa = d.conta_fixa_id && comCat ? { conta_fixa_id: d.conta_fixa_id, competencia: d.competencia } : { conta_fixa_id: null, competencia: null };
     await gravar(async () => {
-      if (editando) {
+      if (editando && emVezes) {
+        // Compra lançada à vista que vira parcelada: a original é a 1ª parcela, e tudo é gravado de uma vez.
+        await q(db.from('lancamentos').upsert(F.parcelar({ ...base, parcelas: Number(d.parcelas) }, conta, crypto.randomUUID()).map((l, i) => ({ ...l, ...fixa, id: i ? crypto.randomUUID() : d.id }))));
+      } else if (editando) {
         const antes = S.lancs.find((l) => l.id === d.id);
         if (cartao) base.fatura = antes.fatura && antes.data === d.data && antes.conta_id === conta.id ? antes.fatura : F.faturaDe(d.data, conta);
         // Fora do cartão, a compra deixa de ser parcela.
         await q(db.from('lancamentos').update({ ...base, ...fixa, ...(cartao ? {} : { parcela: null, parcelas: null, grupo: null }) }).eq('id', d.id).select('id').single());
       } else {
-        const n = fixa.conta_fixa_id ? 1 : Number(d.parcelas) || 1;
+        const n = emVezes ? Number(d.parcelas) : 1;
         const linhas = cartao ? F.parcelar({ ...base, parcelas: n }, conta, crypto.randomUUID()) : [base];
         await q(db.from('lancamentos').insert(linhas.map((l) => ({ ...l, ...fixa }))));
         S.rascunho = '';
@@ -263,7 +272,7 @@ function folhaLanc(d) {
   const apagar = (filtro) => gravar(() => q(filtro(db.from('lancamentos').delete())), 'Apagado.', erro);
   abrir(editando ? 'Editar lançamento' : d.titulo || 'Confere?', h('form', { onsubmit: salvar }, erro, corpo, h('button.principal.cheio', { type: 'submit' }, 'Salvar')),
     editando && h('p.pequeno.suave', { style: 'margin-top:12px' }, `Lançado por ${pessoa(d.criado_por)}.`),
-    editando && h('div.acoes', null, botaoConfirma(d.parcelas ? 'Apagar esta parcela' : 'Apagar', () => apagar((x) => x.eq('id', d.id))),
+    editando && h('div.acoes', null, botaoConfirma(jaParcela ? 'Apagar esta parcela' : 'Apagar', () => apagar((x) => x.eq('id', d.id))),
       d.grupo && botaoConfirma('Apagar a compra toda', () => apagar((x) => x.eq('grupo', d.grupo)))));
 }
 
@@ -316,6 +325,7 @@ const telas = {
         h('button.redondo', { type: 'button', 'aria-label': n ? `Avisos: ${n} pedem atenção` : 'Avisos', onclick: () => ir('vencer') }, icone('sino'), n > 0 && h('span.numero', null, String(n))),
         h('button.redondo', { type: 'button', 'aria-label': 'Ajustes', onclick: () => ir('ajustes') }, icone('menu'))),
       carrossel(mes, casa),
+      h('button.consultar', { type: 'button', onclick: () => ir('consulta') }, icone('lupa'), h('span', null, h('strong', null, 'Consultar'), h('span.suave.pequeno', null, 'Contas fixas, parcelamentos e lançamentos de cada conta')), h('span.suave', { 'aria-hidden': 'true' }, '›')),
       h('div.duas', null, h('div', null, avisoPendencias(),
       h('h2', null, 'Acesso rápido'),
       h('div.atalhos', null, atalho('Conta fixa', 'fixa', () => folhaFixa()), atalho('Parcelamento', 'parcelas', () => folhaFixa(null, 'parcelas')), atalho('Entrada', 'entrada', novo({ tipo: 'receita', titulo: 'Nova entrada' })), atalho('Entrada fixa', 'entradaFixa', () => folhaEntrada()), atalho('Transferir', 'transferir', novo({ tipo: 'transferencia', titulo: 'Nova transferência' })),
@@ -467,6 +477,58 @@ const telas = {
       h('div.topo', { style: 'margin:0' }, h('h2', null, 'Contas fixas e parcelamentos'), h('button.texto', { type: 'button', onclick: () => folhaFixa(null, 'parcelas') }, 'Novo parcelamento')),
       lista(S.fixas.filter((f) => f.ativa && f.dia).map(linhaFixa), 'Cadastre aluguel, luz, internet e parcelamentos. O app avisa antes de vencer.')))];
   },
+  consulta() {
+    const C = S.consulta, mes = F.mesDe(F.hoje()), hoje = F.hoje(), cid = S.caixa, soma = (l, f) => l.reduce((s, x) => s + f(x), 0);
+    const guia = (k, t) => h('button', { type: 'button', 'aria-pressed': String(C.ver === k), onclick: () => { C.ver = k; desenhar(); } }, t);
+    const resumo = (valor, texto, extra) => h('div.caixa.resumo', null, h('span.grande.num', null, din(valor)), h('p.suave', { style: 'margin:2px 0 0' }, texto), extra);
+    const vistas = {
+      fixas() {
+        const l = S.fixas.filter((f) => f.ativa && f.caixa_id === cid && !f.parcela_inicial && (!f.fim || f.fim >= mes)).sort((a, b) => (a.dia || 99) - (b.dia || 99) || a.nome.localeCompare(b.nome));
+        const doMes = (f) => (f.valor_variavel ? S.valores.find((v) => v.conta_fixa_id === f.id && v.competencia === mes)?.valor ?? null : f.valor);
+        const situacao = (f) => {
+          if (S.lancs.some((x) => x.conta_fixa_id === f.id && x.competencia === mes)) return ['Paga', ''];
+          if (f.inicio > mes) return [`Começa em ${MESES[F.partes(f.inicio)[1] - 1]}`, ''];
+          if (!f.dia) return ['Falta o dia', ''];
+          const v = F.diaNoMes(mes, f.dia); return v < hoje ? ['Atrasada', '.alerta'] : [`Vence ${dia(v)}`, ''];
+        };
+        const grupo = (t, g) => g.length > 0 && h('section', null, h('div.topo', null, h('h2', null, t), h('strong.num', null, din(soma(g, (f) => doMes(f) || 0)))), lista(g.map((f) => { const [st, cor] = situacao(f), v = doMes(f), conta = de(S.contas, f.conta_id); return h('button.item', { type: 'button', onclick: () => folhaFixa(f) },
+          h('div', null, h('strong', null, f.nome), h('span.pequeno.suave', null, [f.dia && `Dia ${f.dia}`, conta?.nome].filter(Boolean).join(' · '), (f.dia || conta) && ' · ', h('span' + cor, null, st))), h('strong.num', null, v == null ? 'Varia' : din(v))); })));
+        const semValor = l.filter((f) => doMes(f) == null).length;
+        return l.length ? [resumo(soma(l, (f) => doMes(f) || 0), `por mês, em ${l.length} ${l.length === 1 ? 'conta fixa' : 'contas fixas'}` + (semValor ? `, sem contar ${semValor} de valor variável` : '')),
+          h('div.secoes', null, grupo('A gente paga', l.filter((f) => f.pagamento === 'manual')), grupo('Débito automático', l.filter((f) => f.pagamento === 'debito')), grupo('Direto no cartão', l.filter((f) => f.pagamento === 'cartao')))]
+          : h('div.lista', null, h('p.vazio', null, 'Nenhuma conta fixa aqui.'), h('button.cheio', { type: 'button', onclick: () => folhaFixa() }, 'Cadastrar conta fixa'));
+      },
+      parcelas() {
+        const l = F.parcelamentos(cid, S.contas, S.fixas, S.lancs), ativos = l.filter((p) => p.resta > 0), fim = l.filter((p) => p.resta === 0);
+        const nome = (p) => p.nome || de(S.categorias, p.categoria_id)?.nome || 'Compra';
+        const abrirP = (p) => (p.fixa ? folhaFixa(p.fixa) : abrir(nome(p), h('p.suave', null, `${p.total}x no ${p.conta.nome}. Toque em uma parcela para editar.`), lista(p.compra.map(linhaLanc))));
+        const item = (p) => h('button.item.cat', { type: 'button', onclick: () => abrirP(p) }, h('div.linha', null, h('strong', null, nome(p)), h('strong.num', null, `${din(p.valor)} por mês`)),
+          h('div.barra', null, h('i', { style: `width:${p.pagas / p.total * 100}%` })), h('div.linha.pequeno.suave', { style: 'margin-top:6px' }, h('span', null, `${p.pagas} de ${p.total} pagas` + (p.conta ? ` · ${p.conta.nome}` : '')), h('span.num', null, p.resta ? `Falta ${din(p.resta)}` : 'Quitado')), p.resta > 0 && h('div.pequeno.suave', null, `Termina em ${nomeMes(p.fim)}`));
+        return l.length ? [resumo(soma(ativos, (p) => p.resta), `ainda a pagar, em ${ativos.length} ${ativos.length === 1 ? 'parcelamento' : 'parcelamentos'}`, h('p.suave', { style: 'margin:2px 0 0' }, `Parcelas atuais: ${din(soma(ativos, (p) => p.valor))} por mês.`)),
+          ativos.length > 0 && lista(ativos.map(item)), fim.length > 0 && h('details', null, h('summary', null, `Quitados (${fim.length})`), lista(fim.map(item)))]
+          : h('div.lista', null, h('p.vazio', null, 'Nenhum parcelamento aqui. Compras parceladas no cartão e parcelamentos cadastrados aparecem nesta lista.'));
+      },
+      lancs() {
+        const contas = S.contas.filter((c) => c.caixa_id === cid), ids = new Set(contas.map((c) => c.id)), conta = contas.find((c) => c.id === C.conta), cartao = conta?.tipo === 'cartao', noMes = (l) => (cartao ? l.fatura : F.mesDe(l.data));
+        const base = S.lancs.filter((l) => (conta ? l.conta_id === conta.id || l.conta_destino_id === conta.id : ids.has(l.conta_id) || ids.has(l.conta_destino_id)));
+        const meses = [...new Set([mes, ...base.map(noMes)])].filter(Boolean).sort().reverse(); if (C.mes && !meses.includes(C.mes)) C.mes = mes;
+        const area = h('div'); let limite = 100;
+        const texto = (l) => normal([l.descricao, de(S.categorias, l.categoria_id)?.nome, de(S.contas, l.conta_id)?.nome, de(S.contas, l.conta_destino_id)?.nome, de(S.metas, l.meta_id)?.nome, F.reais(l.valor)].filter(Boolean).join(' '));
+        const pintar = () => {
+          const b = normal(C.busca), l = base.filter((x) => (!C.mes || noMes(x) === C.mes) && (!b || texto(x).includes(b)));
+          const entra = (x) => (conta ? (x.conta_destino_id === conta.id || ((x.tipo === 'receita' || x.tipo === 'resgate') && x.conta_id === conta.id)) : x.tipo === 'receita'), sai = (x) => (conta ? !entra(x) : x.tipo === 'gasto');
+          const linha = (t, v) => h('div.linha', null, h('span', null, t), h('strong.num', null, din(v)));
+          area.replaceChildren(h('div.lista.conta-mes', { style: 'margin-bottom:12px' }, linha(cartao ? 'Compras' : conta ? 'Saiu' : 'Gastos', soma(l.filter(sai), (x) => x.valor)), linha(cartao ? 'Pagamentos da fatura' : conta ? 'Entrou' : 'Entradas', soma(l.filter(entra), (x) => x.valor))),
+            lista(l.slice(0, limite).map(linhaLanc), b ? 'Nada encontrado com essa busca.' : 'Nada lançado neste período.'), ...(l.length > limite ? [h('button.cheio', { type: 'button', style: 'margin-top:12px', onclick: () => { limite += 100; pintar(); } }, `Mostrar mais (${l.length - limite})`)] : []));
+        };
+        pintar();
+        return [h('div.filtros', null, campo('Conta ou cartão', selecao(contas.map((c) => [c.id, c.nome + (c.ativa ? '' : ' (arquivada)')]), conta?.id, { onchange: (e) => { C.conta = e.target.value; desenhar(); } }, 'Todas as contas')),
+          campo(cartao ? 'Fatura' : 'Mês', selecao(meses.map((m) => [m, nomeMes(m)]), C.mes, { onchange: (e) => { C.mes = e.target.value; pintar(); } }, cartao ? 'Todas as faturas' : 'Todos os meses')),
+          campo('Buscar', h('input', { type: 'search', value: C.busca, placeholder: 'Nome, categoria ou valor', autocomplete: 'off', oninput: (e) => { C.busca = e.target.value; pintar(); } }))), area];
+      },
+    };
+    return [topo('Consultar', h('button.texto', { type: 'button', onclick: () => ir('inicio') }, 'Voltar')), h('div.modo.tres', { role: 'group', 'aria-label': 'O que ver' }, guia('fixas', 'Contas fixas'), guia('parcelas', 'Parcelas'), guia('lancs', 'Lançamentos')), escolhaCaixa(), h('div', { style: 'margin-top:10px' }, vistas[C.ver]())];
+  },
   ajustes() {
     const item = (t, sub, fn) => h('button.item', { type: 'button', onclick: fn }, h('div', null, h('strong', null, t), sub && h('span.suave.pequeno', null, sub)), h('span.suave', null, 'Editar'));
     return [topo('Ajustes', h('button.texto', { type: 'button', onclick: () => ir('inicio') }, 'Voltar')),
@@ -484,12 +546,12 @@ const telas = {
       h('div.acoes', { style: 'margin-top:28px' }, botaoConfirma('Sair', async () => { await desligarPush().catch(() => {}); numeroNoIcone(0); await db.auth.signOut({ scope: 'local' }); location.reload(); }))];
   },
 };
-const ABAS = { inicio: ['Início', 'inicio'], painel: ['Painel', 'painel'], lancar: ['Lançar', 'mais'], metas: ['Metas', 'metas'], vencer: ['A vencer', 'fixa'] };
+const ABAS = { inicio: ['Início', 'inicio'], painel: ['Painel', 'painel'], lancar: ['Lançar', 'mais'], metas: ['Metas', 'metas'], vencer: ['A vencer', 'fixa'], consulta: ['Consultar', 'lupa'] };
 function ir(aba) { S.aba = aba; desenhar(); scrollTo(0, 0); }
 function desenhar() {
   app.replaceChildren(marca(), h('main', null, telas[S.aba]()), h('nav.abas', { 'aria-label': 'Telas' }, Object.entries(ABAS).map(([k, [t, ic]]) => (k === 'lancar'
     ? h('button.central', { type: 'button', onclick: folhaLancar }, h('span', null, icone(ic)), t)
-    : h('button', { type: 'button', 'aria-current': S.aba === k || (k === 'painel' && S.aba === 'mes') ? 'page' : null, onclick: () => ir(k) }, icone(ic), t, k === 'vencer' && qtdPendente() > 0 && h('span.numero', { 'aria-label': `${qtdPendente()} pedem atenção` }, String(qtdPendente())))))));
+    : h(k === 'consulta' ? 'button.so-pc' : 'button', { type: 'button', 'aria-current': S.aba === k || (k === 'painel' && S.aba === 'mes') ? 'page' : null, onclick: () => ir(k) }, icone(ic), t, k === 'vencer' && qtdPendente() > 0 && h('span.numero', { 'aria-label': `${qtdPendente()} pedem atenção` }, String(qtdPendente())))))));
 }
 
 /* ---------- cadastros ---------- */
